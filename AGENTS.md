@@ -126,6 +126,15 @@ surface, hide the live preview while a modal is open and restore its previous
 visibility on close/interruption. Restore background enabled state too. Never
 resurrect an already closed preview during shutdown.
 
+The preview scene window is override-redirect (BypassWindowManagerHint). A
+WM-managed scene stays inside Mutter's frame after Qt reparents it, so on GNOME
+it floats offset from the center column (KWin happened to tolerate it).
+
+`vela-mangohud` (vela/runtime.py) must exec the game, never run it as a Python
+child. Steam's launch chain forwards descriptors the child needs; closing them
+(subprocess default close_fds) hung every Steam launch. Its GL shim goes last in
+LD_PRELOAD: before Steam's gameoverlayrenderer.so it spins at 100% CPU.
+
 Font load/reveal callbacks need generation/lifetime checks. Preserve pagination,
 lazy specimens and bounded batches. Do not register every catalog font at once.
 

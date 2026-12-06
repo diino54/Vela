@@ -7,7 +7,7 @@ import sys
 import time
 from pathlib import Path
 
-from PySide6.QtCore import QTimer
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QGuiApplication, QImage, QSurfaceFormat
 from PySide6.QtOpenGL import QOpenGLWindow
 
@@ -18,6 +18,11 @@ class Scene(QOpenGLWindow):
     def __init__(self):
         super().__init__()
         self.setTitle("Vela Preview — starting")
+        # Vela reparents this window into its preview container. A WM-managed
+        # top-level is framed by the window manager; Mutter keeps that frame as
+        # the parent after Qt's reparent, so the scene stays offset on GNOME.
+        # Override-redirect keeps every window manager out of the handover.
+        self.setFlags(self.flags() | Qt.FramelessWindowHint | Qt.BypassWindowManagerHint)
         self.startup_frames = 0
         self.frameSwapped.connect(self.publish_ready)
         self.resize(800, 450)

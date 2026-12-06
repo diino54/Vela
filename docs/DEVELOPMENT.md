@@ -91,9 +91,11 @@ Never capture another application's desktop contents as a test shortcut.
 MangoHud profiles live under the selected/global config paths. Font files and
 licenses use `$XDG_DATA_HOME/vela/fonts`, metadata/specimens use
 `$XDG_CACHE_HOME/vela/google-fonts`, and QSettings owns Vela window/preferences.
-The preview uses a temporary owned configuration. The launcher creates a
-process-private explicit Vulkan manifest and preloads the private GL shim;
-system MangoHud packages are not overwritten. LSFG ordering is separate and
+The preview uses a temporary owned configuration. The launcher enables a
+private explicit Vulkan layer (manifest under
+`$XDG_CACHE_HOME/vela/vulkan-layers`) for the launched process only, preloads
+the private GL shim and then execs the command; system MangoHud packages are not
+overwritten. LSFG ordering is separate and
 only configured through the explicit Fix LSFG action.
 
 ReShade tests use synthetic PE/ZIP fixtures and temporary game folders. They cover

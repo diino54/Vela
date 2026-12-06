@@ -1,10 +1,10 @@
 """Opt-in launcher for the private, textured MangoHud build (64-bit Linux)."""
 
 import argparse
+import hashlib
 import json
 import os
 import platform
-import subprocess
 import tempfile
 from pathlib import Path
 
@@ -18,6 +18,34 @@ def available():
         (library_directory() / name).is_file()
         for name in ("libMangoHud.so", "libMangoHud_opengl.so", "libMangoHud_shim.so")
     )
+
+
+def manifest_directory():
+    """Stable per-installation layer directory, visible inside Steam containers.
+
+    The launcher execs the game, so nothing remains to delete a temporary
+    directory afterwards. The manifest only names this installation's library,
+    so one deterministic copy per library directory is shared by every launch.
+    """
+    cache = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache")
+    key = hashlib.sha256(str(library_directory()).encode()).hexdigest()[:16]
+    return cache / "vela" / "vulkan-layers" / key
+
+
+def write_manifest(path, content):
+    """Publish atomically: concurrent launches must never read a partial file."""
+    try:
+        if path.read_text() == content:
+            return
+    except OSError:
+        pass
+    fd, temporary = tempfile.mkstemp(prefix=".vela-layer-", dir=path.parent)
+    try:
+        with os.fdopen(fd, "w") as stream:
+            stream.write(content)
+        os.replace(temporary, path)
+    finally:
+        Path(temporary).unlink(missing_ok=True)
 
 
 def environment(directory, base=None):
@@ -41,7 +69,7 @@ def environment(directory, base=None):
             },
         },
     }
-    (Path(directory) / "Vela-MangoHud.json").write_text(json.dumps(manifest))
+    write_manifest(Path(directory) / "Vela-MangoHud.json", json.dumps(manifest))
     env = dict(os.environ if base is None else base)
     # Disable only the stock implicit MangoHud layer. Ours is explicitly enabled.
     env.update(
@@ -60,7 +88,10 @@ def environment(directory, base=None):
     env["VK_INSTANCE_LAYERS"] = ":".join(layers + [name])
     preload = env.get("LD_PRELOAD", "").replace(":", " ").split()
     preload = [v for v in preload if "libMangoHud" not in Path(v).name]
-    env["LD_PRELOAD"] = " ".join([str(libraries / "libMangoHud_shim.so")] + preload)
+    # Append like the stock mangohud script. Loaded before Steam's
+    # gameoverlayrenderer.so, the shim spins forever in every preloaded process,
+    # starting with steam-launch-wrapper, so Steam games never start.
+    env["LD_PRELOAD"] = " ".join(preload + [str(libraries / "libMangoHud_shim.so")])
     return env
 
 
@@ -75,11 +106,21 @@ def main():
         command = command[1:]
     if not command:
         parser.error("Provide an application command after --.")
-    with tempfile.TemporaryDirectory(prefix="vela-layer-") as directory:
-        try:
-            return subprocess.call(command, env=environment(directory))
-        except (OSError, RuntimeError) as error:
-            parser.exit(1, f"{error}\n")
+    try:
+        directory = manifest_directory()
+        directory.mkdir(parents=True, exist_ok=True)
+        env = environment(directory)
+    except (OSError, RuntimeError) as error:
+        parser.exit(1, f"{error}\n")
+    # Replace this process like the stock mangohud script does. Steam launches
+    # through steam-runtime-launch-client/supervisor, which pass descriptors
+    # (--forward-fd/--edit-env-fd) that steam-launch-wrapper needs; a Python
+    # child process would close them and the game never starts. exec also keeps
+    # the PID Steam tracks and lets its Stop signal reach the game directly.
+    try:
+        os.execvpe(command[0], command, env)
+    except OSError as error:
+        parser.exit(127, f"{command[0]}: {error.strerror}\n")
 
 
 if __name__ == "__main__":

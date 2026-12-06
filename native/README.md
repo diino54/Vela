@@ -52,8 +52,19 @@ After `python3 scripts/install.py`, the user install also contains a
 Do not prepend another `mangohud` command. The launcher disables the stock
 implicit Vulkan MangoHud layer for that process, adds a private explicit layer,
 and preloads the private OpenGL shim. Other named Vulkan layers are retained.
-It does not install a global Vulkan manifest. The temporary layer manifest is
-removed when the launched command exits.
+It does not install a global Vulkan manifest: the layer is enabled only through
+the launched process environment. Its deterministic manifest is kept per
+installation under `$XDG_CACHE_HOME/vela/vulkan-layers/`.
+
+The launcher must exec the command, as the stock `mangohud` script does. Steam
+starts launch options through `steam-runtime-launch-client --forward-fd` and
+`steam-runtime-supervisor --edit-env-fd`; a child process with closed inherited
+descriptors left `steam-launch-wrapper` waiting and the game never started.
+The private GL shim is appended to `LD_PRELOAD`, again like the stock script:
+preloaded before Steam's `gameoverlayrenderer.so`, a MangoHud shim spins forever
+in every process (reproduced with `steam-launch-wrapper -- /bin/true`).
+`tests/test_runtime.py` guards descriptor inheritance, PID replacement and
+preload order.
 
 ## Scope and limitations
 
