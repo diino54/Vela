@@ -8,7 +8,7 @@
 Use `vela-mangohud %command%` instead of `mangohud %command%`, otherwise some functionalities won't work.
 
 # Description
-An app built entirely through vibe coding with GPT-6.1 Sol Light.
+An app built entirely through vibe coding with GPT-6.1 Sol Light and Claude Opus 5.5.
 <br/>
 I have no damn clue how the code works, but it works and serves me well 👍
 
