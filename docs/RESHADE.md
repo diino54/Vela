@@ -21,12 +21,15 @@ not implemented. Native Linux Vulkan/vkBasalt is a separate feature.
 - [Official ReShade download](https://reshade.me/): resolve the latest **standard**
   setup URL at install time, download via HTTPS, extract its appended ZIP with
   Python, validate the selected DLL's PE architecture. Never execute the setup.
+  This path intentionally follows upstream releases, so it has no pinned hash;
+  the bundled Vela runtime is the hash-verified option.
 - [Upstream setup implementation](https://github.com/crosire/reshade/blob/main/setup/MainWindow.xaml.cs)
   documents the embedded `ReShade32.dll` / `ReShade64.dll` archive and API hooks.
 - [Standard utilities](https://github.com/crosire/reshade-shaders/tree/slim),
   [SweetFX](https://github.com/CeeJayDK/SweetFX),
   [qUINT](https://github.com/martymcmodding/qUINT): downloaded from their authors'
-  GitHub archives at installation time. Keep their README/license files beside
+  GitHub archives at installation time, pinned to reviewed commits in
+  `vela/reshade.py` (`PACKAGES`), not moving branch heads. Keep their README/license files beside
   shaders and textures. Standard + SweetFX are selected initially.
 
 The DLL, `ReShade.ini`, `VelaPreset.ini`, `vela-reshade-shaders/` and

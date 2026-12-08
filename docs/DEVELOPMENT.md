@@ -62,7 +62,7 @@ The build verifies upstream commit
 `a37b007e8018738270c9282c3a53b0ed7e786bcf` and applies the native patch. Read
 `native/README.md` before editing it. Keep all new native headers in the patch;
 reverse-check against the modified source tree and test applying it to a clean
-checkout. Match binary artifacts, BUILD.txt and build-script version metadata.
+checkout. Match binary artifacts, BUILD.json hashes and build-script version metadata.
 
 `native/color_state_test.cpp` checks color-context/cache invalidation without
 a game. The manual `tests/check_hud_blur.py`, `check_hud_padding.py` and

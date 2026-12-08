@@ -1,0 +1,10 @@
+{
+  "upstream_revision": "a37b007e8018738270c9282c3a53b0ed7e786bcf",
+  "patch": "Vela background patch v10 (surface-specific HDR color state)",
+  "platform": "Fedora 44 x86_64",
+  "sha256": {
+    "libMangoHud.so": "5004ff6b3203ae1f786655643c170d3c995d9cf34d27763452ebe06d904e6c22",
+    "libMangoHud_opengl.so": "cae8bf570cf088260b073f35c4e64d9630ea2c1e8125e10190f9ae05d16c9831",
+    "libMangoHud_shim.so": "30e2a0c457475bdfcfc34218d0014d17aff95f1e8fa4dab06575a0f7de688682"
+  }
+}

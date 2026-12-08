@@ -14,10 +14,33 @@ def library_directory():
 
 
 def available():
-    return all(
-        (library_directory() / name).is_file()
-        for name in ("libMangoHud.so", "libMangoHud_opengl.so", "libMangoHud_shim.so")
-    )
+    return all((library_directory() / name).is_file() for name in LIBRARIES)
+
+
+LIBRARIES = ("libMangoHud.so", "libMangoHud_opengl.so", "libMangoHud_shim.so")
+
+
+def library_problems(directory=None):
+    """Compare published libraries with BUILD.json; an empty list means they match.
+
+    Hashing reads every library, so this belongs to installation and tests,
+    not to each game or preview launch.
+    """
+    directory = library_directory() if directory is None else Path(directory)
+    try:
+        expected = json.loads((directory / "BUILD.json").read_text())["sha256"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return ["BUILD.json is missing or unreadable"]
+    problems = []
+    for name in LIBRARIES:
+        try:
+            actual = hashlib.sha256((directory / name).read_bytes()).hexdigest()
+        except OSError:
+            problems.append(f"{name} is missing")
+            continue
+        if expected.get(name) != actual:
+            problems.append(f"{name} does not match BUILD.json")
+    return problems
 
 
 def manifest_directory():

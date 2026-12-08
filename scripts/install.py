@@ -55,6 +55,16 @@ if PySide6.__version__ == "6.12.0":
         "PySide6 6.12.0 has a native reference-counting regression. "
         "Use a supported version from requirements.txt."
     )
+sys.path.insert(0, str(root))
+from vela import runtime
+
+# Refuse partial or mismatched native builds before anything is copied.
+if runtime.available() and (problems := runtime.library_problems()):
+    sys.exit(
+        "Vela MangoHud libraries do not match their build metadata: "
+        + "; ".join(problems)
+        + ". Rebuild with scripts/build_mangohud.py or restore them from Git."
+    )
 for path in (destination, bin_dir, desktop.parent):
     path.mkdir(parents=True, exist_ok=True)
 
@@ -82,7 +92,6 @@ shutil.copytree(
 # Only this known obsolete package file is pruned; user data/fonts live elsewhere.
 (destination / "vela" / "hdr_widgets.py").unlink(missing_ok=True)
 # Refresh an already enabled Vela order after Proton/library updates.
-sys.path.insert(0, str(root))
 from vela import layer_order
 
 order_config = layer_order.settings_path()

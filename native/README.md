@@ -21,7 +21,10 @@ python3 scripts/build_mangohud.py --container
 
 Alternatively, install the dependencies listed in the build script in your
 build environment and run it without `--container`. The output goes into
-`vela/native/x86_64/`, with third-party notices. Restart Vela after building.
+`vela/native/x86_64/`, with third-party notices and `BUILD.json` (upstream
+revision, patch version and SHA-256 of each library). The installer refuses
+libraries that do not match it, and `tests/test_native_metadata.py` checks the
+committed set. Commit libraries and BUILD.json together. Restart Vela after building.
 Controls are disabled if the runtime is missing.
 
 ## Try it

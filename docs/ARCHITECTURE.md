@@ -48,9 +48,9 @@ flowchart TD
 | `vela/scene.py`, `preview_runner.py` | Render and launch the real OpenGL preview scene. |
 | `vela/notifications.py` | Animated status/choice presentation above the native preview; save-destination choices. |
 | `vela/layer_order.py` | Optional LSFG Vulkan Loader ordering configuration and owned-file cleanup. |
-| `vela/runtime.py` | Game launcher environment for private Vulkan manifest and GL shim; leaves system MangoHud installed. |
-| `scripts/install.py` | User-local install/uninstall and launchers; copy libraries atomically. |
-| `scripts/build_mangohud.py` | Verify pinned upstream revision, apply native patch, compile and copy libraries. |
+| `vela/runtime.py` | `vela-mangohud`: private Vulkan manifest and GL shim, then exec of the game; BUILD.json hash checks for the libraries. Leaves system MangoHud installed. |
+| `scripts/install.py` | User-local install/uninstall and launchers; refuse libraries that do not match BUILD.json, copy them atomically. |
+| `scripts/build_mangohud.py` | Verify pinned upstream revision, apply native patch, compile, copy libraries and record their hashes in BUILD.json. |
 
 ## Data flow and ownership
 
@@ -91,6 +91,8 @@ ReShade Configure delegates existing INI parsing/targeted atomic writes to `resh
 - `reshade_workers.py` performs background installation/removal and Steam-library reads.
 - `reshade_config.py` patches only edited INI keys and checks snapshot conflicts.
 - `reshade_editor.py` builds searchable editable cards and tracks the unsaved buffer.
+- `reshade_theme.py` writes the optional Vela UI preset (STYLE/OVERLAY keys in ReShade's own units).
+- `steam_library.py` reads Steam's local appinfo types to list games/demos without tools or runtimes.
 - `metric_cards.py` provides shared read-only cards and icons, independent of HDR logic.
 
 Signals crossing worker boundaries use explicit queued connections. A failed library

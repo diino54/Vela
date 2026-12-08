@@ -2,6 +2,8 @@
 """Build the opt-in Vela MangoHud extension without replacing system packages."""
 
 import argparse
+import hashlib
+import json
 import os
 import platform
 import shutil
@@ -12,6 +14,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 REVISION = "a37b007e8018738270c9282c3a53b0ed7e786bcf"  # MangoHud v0.8.2
+PATCH = "Vela background patch v10 (surface-specific HDR color state)"
 OPTIONS = [
     "-Dwith_xnvctrl=disabled",
     "-Dinclude_doc=false",
@@ -131,9 +134,24 @@ def main():
                             ]
                         )
         (destination / "THIRD-PARTY-NOTICES.txt").write_text("\n".join(notices))
-        (destination / "BUILD.txt").write_text(
-            f"MangoHud {REVISION}\nVela background patch v10 (surface-specific HDR color state)\nFedora 44 x86_64 experimental build\n"
-        )
+        # Installer and tests compare these hashes with the published binaries.
+        metadata = {
+            "upstream_revision": REVISION,
+            "patch": PATCH,
+            "platform": f"Fedora 44 {platform.machine()}",
+            "sha256": {
+                library: hashlib.sha256((destination / library).read_bytes()).hexdigest()
+                for library in LIBRARIES
+            },
+        }
+        fd, temporary_metadata = tempfile.mkstemp(prefix=".vela-build-", dir=destination)
+        try:
+            with os.fdopen(fd, "w") as stream:
+                stream.write(json.dumps(metadata, indent=2) + "\n")
+            os.replace(temporary_metadata, destination / "BUILD.json")
+        finally:
+            Path(temporary_metadata).unlink(missing_ok=True)
+        (destination / "BUILD.txt").unlink(missing_ok=True)
         print(f"Built Vela MangoHud in {destination}. Restart Vela to use it.")
 
 

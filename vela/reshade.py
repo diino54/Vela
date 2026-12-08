@@ -23,21 +23,25 @@ from .steam_library import app_types, is_game
 
 HOME = "https://reshade.me/"
 APIS = {"DirectX 10 / 11 / 12": "dxgi", "DirectX 9": "d3d9", "OpenGL (Windows)": "opengl32"}
+# Shader packages are pinned to reviewed commits so the same choice always
+# installs the same effects. Commit archives, not branch heads; GitHub does not
+# promise byte-identical ZIPs, so the commit is the pin rather than a file hash.
+# To update: git ls-remote the branch, review upstream changes, replace the SHA.
 PACKAGES = {
     "standard": (
         "Standard utilities",
         "ReShade headers, depth display and reference utilities.",
-        "https://codeload.github.com/crosire/reshade-shaders/zip/refs/heads/slim",
+        "https://codeload.github.com/crosire/reshade-shaders/zip/fd0022170615ce0d8162d219bff07232fa6dd84f",  # slim
     ),
     "sweetfx": (
         "SweetFX · CeeJay.dk",
         "Color correction, sharpening, SMAA and classic post-processing effects.",
-        "https://codeload.github.com/CeeJayDK/SweetFX/zip/refs/heads/master",
+        "https://codeload.github.com/CeeJayDK/SweetFX/zip/93ddf39b357f5da534ed6d34ba4ec8cc7dcfa361",  # master
     ),
     "quint": (
         "qUINT · Marty McFly",
         "MXAO, depth of field, Lightroom, bloom and more.",
-        "https://codeload.github.com/martymcmodding/qUINT/zip/refs/heads/master",
+        "https://codeload.github.com/martymcmodding/qUINT/zip/98fed77b26669202027f575a6d8f590426c21ebd",  # master
     ),
 }
 JOURNAL = ".vela-reshade.json"
