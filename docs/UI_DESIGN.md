@@ -190,7 +190,8 @@ retain diagnostic messages rather than masquerading as an invalid EXE.
 HDR diagnostics uses the same centered 900 × 680 px modal bounds, with shared
 read-only metric cards and hover motion. Each connected display has its own group;
 system information has a separate group. Refresh runs a bounded asynchronous
-KScreen query. Missing data is Unknown, not Disabled, and Qt fallback geometry
+desktop query: GNOME Mutter (`busctl` GetCurrentState) on GNOME, KScreen
+elsewhere, each falling back to the other. Missing data is Unknown, not Disabled, and Qt fallback geometry
 is explicitly labeled. Copy report exports the full plain-text snapshot.
 
 The report describes desktop state, not a game's PQ/scRGB swapchain, calibration

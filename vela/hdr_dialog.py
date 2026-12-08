@@ -1,4 +1,4 @@
-"""Compact HDR diagnostics modal; asynchronous, bounded read-only KScreen query."""
+"""Compact HDR diagnostics modal; asynchronous, bounded read-only KScreen/Mutter query."""
 
 import os
 import shutil
@@ -15,9 +15,43 @@ from PySide6.QtWidgets import (
 )
 
 from .controls import SettingsScroll
-from .hdr import LIMITS, connected_outputs, desktop_report, display_metrics, kscreen_report
+from .hdr import (
+    LIMITS,
+    connected_outputs,
+    desktop_report,
+    display_metrics,
+    mutter_outputs,
+    outputs_report,
+)
 from .metric_cards import MetricGrid
 from .modal import FrostedModal
+
+MUTTER_QUERY = [
+    "--user",
+    "--json=short",
+    "call",
+    "org.gnome.Mutter.DisplayConfig",
+    "/org/gnome/Mutter/DisplayConfig",
+    "org.gnome.Mutter.DisplayConfig",
+    "GetCurrentState",
+]
+
+
+def desktop_backend(environ=None):
+    """Pick the compositor's own read-only source: (label, program, arguments, parser).
+
+    The running desktop's backend comes first; the other one remains a
+    fallback for sessions with an unusual XDG_CURRENT_DESKTOP.
+    """
+    env = os.environ if environ is None else environ
+    desktops = (env.get("XDG_CURRENT_DESKTOP") or "").upper().split(":")
+    backends = [
+        ("GNOME Mutter", shutil.which("busctl"), MUTTER_QUERY, mutter_outputs),
+        ("KScreen", shutil.which("kscreen-doctor"), ["-j"], connected_outputs),
+    ]
+    if not any(name in desktops for name in ("GNOME", "UNITY", "PANTHEON")):
+        backends.reverse()
+    return next((backend for backend in backends if backend[1]), None)
 
 
 class HdrDialog(FrostedModal):
@@ -112,13 +146,15 @@ class HdrDialog(FrostedModal):
         self.report.setPlainText(self.base + "Reading desktop HDR state…")
         self.render_cards("Checking…")
         self.status.setText("Checking displays…")
-        command = shutil.which("kscreen-doctor")
-        if not command:
+        backend = desktop_backend()
+        if not backend:
+            self.source = "Desktop"
             self.finish(
-                "KScreen is not installed. Desktop HDR state: Unknown.",
-                "Partial report · KScreen unavailable",
+                "Neither KScreen nor busctl (GNOME) is available. Desktop HDR state: Unknown.",
+                "Partial report · desktop backend unavailable",
             )
             return
+        self.source, command, arguments, self.parse = backend
         self.pending = True
         self.refresh.setEnabled(False)
         # Vela may use xcb to embed its preview in a Wayland session. Query
@@ -131,7 +167,7 @@ class HdrDialog(FrostedModal):
         )
         env.insert("QT_QPA_PLATFORM", platform)
         self.process.setProcessEnvironment(env)
-        self.process.start(command, ["-j"])
+        self.process.start(command, arguments)
         self.timeout.start()
 
     def finish(self, text, status):
@@ -147,17 +183,18 @@ class HdrDialog(FrostedModal):
             return
         if code != 0 or exit_status != QProcess.NormalExit:
             self.finish(
-                "KScreen could not read the desktop. HDR state: Unknown.",
+                f"{self.source} could not read the desktop. HDR state: Unknown.",
                 "Partial report · desktop query failed",
             )
             return
         try:
             raw = bytes(self.process.readAllStandardOutput()).decode("utf-8")
-            self.outputs = connected_outputs(raw)
-            text = kscreen_report(raw)
+            self.outputs = self.parse(raw)
+            text = outputs_report(self.outputs, self.source)
         except (ValueError, UnicodeError):
+            self.outputs = []
             self.finish(
-                "KScreen returned an unreadable snapshot. HDR state: Unknown.",
+                f"{self.source} returned an unreadable snapshot. HDR state: Unknown.",
                 "Partial report · invalid desktop response",
             )
             return
@@ -216,13 +253,13 @@ class HdrDialog(FrostedModal):
     def failed(self, error):
         if self.pending:
             self.finish(
-                "KScreen is unavailable or failed to start. HDR state: Unknown.",
+                f"{self.source} is unavailable or failed to start. HDR state: Unknown.",
                 "Partial report · desktop query failed",
             )
 
     def expired(self):
         self.finish(
-            "KScreen did not respond within 6 seconds. HDR state: Unknown.",
+            f"{self.source} did not respond within 6 seconds. HDR state: Unknown.",
             "Partial report · desktop query timed out",
         )
         self.process.kill()

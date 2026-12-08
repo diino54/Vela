@@ -1,7 +1,9 @@
-"""Read-only HDR report formatting. KScreen JSON is a desktop snapshot, not game telemetry.
+"""Read-only HDR report formatting. Desktop snapshots are not game telemetry.
 
-Field contract: KDE/libkscreen src/configserializer.cpp (hdr, wcg,
-sdr-brightness); absent fields must never imply disabled HDR.
+KDE field contract: libkscreen src/configserializer.cpp (hdr, wcg,
+sdr-brightness). GNOME: org.gnome.Mutter.DisplayConfig.GetCurrentState,
+normalized to the same output dictionaries. Absent fields must never imply
+disabled HDR.
 """
 
 import json
@@ -45,9 +47,69 @@ def connected_outputs(raw):
     return [output for output in outputs if output.get("connected") is True]
 
 
+# Mutter "color-mode" values with a documented meaning. Newer releases add
+# modes; those stay Unknown instead of being read as HDR off.
+MUTTER_COLOR_MODES = {0: ("Default (SDR)", False, False), 1: ("BT.2100 (HDR)", True, True)}
+
+
+def _variant(properties, key, kind):
+    value = properties.get(key) if isinstance(properties, dict) else None
+    data = value.get("data") if isinstance(value, dict) else None
+    return data if isinstance(data, kind) and not (kind is int and isinstance(data, bool)) else None
+
+
+def mutter_outputs(raw):
+    """Normalize busctl --json output of Mutter's GetCurrentState.
+
+    Mutter lists only connected monitors; one is enabled when a logical
+    monitor uses it, which is also where its scale lives.
+    """
+    try:
+        serial, monitors, logical, _ = json.loads(raw)["data"]
+        scales = {
+            tuple(spec): scale
+            for _, _, scale, _, _, specs, _ in logical
+            for spec in specs
+            if type(scale) in (int, float)
+        }
+        outputs = []
+        for spec, modes, properties in monitors:
+            connector = str(spec[0])
+            display = _variant(properties, "display-name", str)
+            output = {
+                "name": f"{connector} · {display}" if display else connector,
+                "connected": True,
+                "enabled": tuple(spec) in scales,
+                "modes": [],
+            }
+            for mode_id, width, height, rate, _, _, mode_properties in modes:
+                output["modes"].append(
+                    {"id": mode_id, "name": f"{width}x{height}", "refreshRate": rate}
+                )
+                if _variant(mode_properties, "is-current", bool):
+                    output["currentModeId"] = mode_id
+            if tuple(spec) in scales:
+                output["scale"] = scales[tuple(spec)]
+            mode = _variant(properties, "color-mode", int)
+            if mode is not None:
+                label, hdr, wcg = MUTTER_COLOR_MODES.get(mode, (f"Mode {mode}", None, None))
+                output["color-mode"] = label
+                if hdr is not None:
+                    output["hdr"], output["wcg"] = hdr, wcg
+            outputs.append(output)
+    except (KeyError, TypeError, ValueError) as error:
+        raise ValueError("No display snapshot in Mutter response") from error
+    if type(serial) is not int:
+        raise ValueError("No display snapshot in Mutter response")
+    return outputs
+
+
 def kscreen_report(raw):
-    lines = ["DESKTOP HDR · KScreen"]
-    connected = connected_outputs(raw)
+    return outputs_report(connected_outputs(raw), "KScreen")
+
+
+def outputs_report(connected, source):
+    lines = [f"DESKTOP HDR · {source}"]
     if not connected:
         return "\n".join(lines + ["No connected displays reported. HDR state: Unknown."])
     for output in connected:
@@ -58,6 +120,8 @@ def kscreen_report(raw):
             f"  HDR: {toggle(output.get('hdr'))}",
             f"  Wide color gamut: {toggle(output.get('wcg'))}",
         ]
+        if output.get("color-mode"):
+            lines.append(f"  Color mode: {output['color-mode']}")
         if isinstance(output.get("sdr-brightness"), (int, float)):
             lines.append(f"  SDR content brightness: {output['sdr-brightness']} nits")
         if isinstance(output.get("scale"), (int, float)):

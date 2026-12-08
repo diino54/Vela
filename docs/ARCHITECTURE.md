@@ -32,7 +32,7 @@ flowchart TD
 | `vela/settings_dialog.py`, `vela/modal.py` | Gear/configuration page and its inset frosted modal shell, matching the font browser styling and lifecycle. |
 | `native/reshade/`, `scripts/build_reshade.py` | Pinned custom ReShade 6.8 runtime: whole docked-surface corner clipping, portable geometry tests, cross-build patches and x86/x64 DLL packaging. |
 | `vela/reshade.py`, `vela/reshade_dialog.py` | Proton/Wine ReShade backend and modal wizard; PE detection, upstream downloads, staged exclusive installation, hash-based removal, worker-thread I/O. |
-| `vela/hdr.py`, `vela/hdr_dialog.py`, `vela/metric_cards.py` | Read-only desktop HDR report formatting and compact modal; bounded asynchronous KScreen query, unknown fallback, no game telemetry. |
+| `vela/hdr.py`, `vela/hdr_dialog.py`, `vela/metric_cards.py` | Read-only desktop HDR report formatting and compact modal; bounded asynchronous KScreen or GNOME Mutter query, unknown fallback, no game telemetry. |
 | `vela/layout_helpers.py`, `vela/sections.py` | Shared section/divider construction and opt-in persistent collapsible groups. |
 | `vela/controls.py` | Wheel-safe inputs, process labels, path editor, FPS stepper, dependency rows and scroll fades. |
 | `vela/theme.py` | Main palette, Qt stylesheet, font-browser stylesheet and cached root grid/gradient. |

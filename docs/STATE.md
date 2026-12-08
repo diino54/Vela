@@ -54,6 +54,10 @@ implementation history and [the architecture map](ARCHITECTURE.md) for ownership
 - Read-only session/desktop/driver information and KScreen display HDR/WCG,
   mode, refresh, scale and SDR brightness. The helper selects the real session
   even when Vela itself uses xcb inside Wayland.
+- GNOME reads Mutter's DisplayConfig GetCurrentState through `busctl`: color
+  mode (Default SDR / BT.2100 HDR), current mode, refresh rate and scale.
+  Undocumented color modes stay Unknown; Mutter exposes no SDR brightness.
+  Verified live on GNOME 51 in SDR; the BT.2100 path is covered by fixtures only.
 - Refresh/copy, timeout, Unknown fallback and separate Qt geometry reporting.
   No monitor changes, game swapchain inspection or calibration tools.
 
