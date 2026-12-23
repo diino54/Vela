@@ -1,0 +1,2686 @@
+diff --git a/src/font.cpp b/src/font.cpp
+index eaa9102..407c7af 100644
+--- a/src/font.cpp
++++ b/src/font.cpp
+@@ -1,5 +1,7 @@
+ #include <cstdint>
+ #include "overlay.h"
++#include "vela_background.h"
++#include "vela_capsule_shape.h"
+ #include "file_utils.h"
+ #include "font_default.h"
+ #include "IconsForkAwesome.h"
+@@ -116,5 +118,19 @@ void create_fonts(ImFontAtlas* font_atlas, const overlay_params& params, ImFont*
+    else
+       text_font = font_atlas->Fonts[0];
+ 
++   // Large frame rate digits for the section layout (vela_sections.h), which
++   // expects them as the last font. Digits only, so the atlas barely grows.
++   if (!params.vela_capsule) {
++      static const ImWchar digits[] = { '0', '9', 0 };
++      if (!params.font_file.empty() && file_exists(params.font_file))
++         font_atlas->AddFontFromFileTTF(params.font_file.c_str(), font_size * 1.6f, nullptr, digits);
++      else
++         font_atlas->AddFontFromMemoryCompressedBase85TTF(GetDefaultCompressedFontDataTTFBase85(), font_size * 1.6f, nullptr, digits);
++   }
++
++   vela_background_reserve(font_atlas);
+    font_atlas->Build();
++   // The capsule shadow uses the capsule radius (round_corners capped at a pill).
++   vela_background_bake(font_atlas, params.vela_capsule ? vela_capsule_radius(params) : params.round_corners, params.vela_shadow_blur,
++                        params.vela_shadow_offset_x, params.vela_shadow_offset_y);
+ }
+diff --git a/src/gl/gl_hud.cpp b/src/gl/gl_hud.cpp
+index b66da92..c503436 100644
+--- a/src/gl/gl_hud.cpp
++++ b/src/gl/gl_hud.cpp
+@@ -1,3 +1,4 @@
++#include "../vela_blur.h"
+ #include <cstdlib>
+ #include <functional>
+ #include <thread>
+@@ -238,6 +239,12 @@ void imgui_render(gl_context *ctx, unsigned int width, unsigned int height)
+         std::lock_guard<std::mutex> lk(notifier.mutex);
+         overlay_new_frame(params);
+         position_layer(sw_stats, params, window_size);
++        vela_blur_available=ImGui_ImplOpenGL3_SupportsBlur();
++        static thread_local bool blur_warning=false;
++        if (!vela_blur_available && params.vela_background_blur>0 && !blur_warning) {
++            SPDLOG_WARN("Vela blur requires desktop OpenGL 3+ and gl_dont_flip=0; leaving the HUD unchanged");
++            blur_warning=true;
++        }
+         render_imgui(sw_stats, params, window_size, false);
+         overlay_end_frame();
+     }
+diff --git a/src/gl/gl_renderer.cpp b/src/gl/gl_renderer.cpp
+index 7fea63f..23b5e9e 100644
+--- a/src/gl/gl_renderer.cpp
++++ b/src/gl/gl_renderer.cpp
+@@ -67,6 +67,7 @@
+ #include <spdlog/spdlog.h>
+ #include <imgui.h>
+ #include "gl_renderer.h"
++#include "../vela_blur.h"
+ #include <stdio.h>
+ #include <stdint.h>     // intptr_t
+ #include <sstream>
+@@ -318,7 +319,36 @@ static bool    ImGui_ImplOpenGL3_CreateDeviceObjects(gl_context *ctx)
+     CheckShader(ctx->VertHandle, "vertex shader");
+ 
+     ss.str(""); ss.clear();
+-    ss << g_GlslVersionString << fragment_shader;
++    std::string fragment_source=fragment_shader;
++    // Blur needs desktop OpenGL 3, so older shader versions stay untouched.
++    // Mode 1 enlarges the reduced scene (B-spline, see overlay.frag), 2 averages
++    // 4x4 pixels, 3 is one direction of the Gaussian (see vela_blur.frag).
++    if (!g_IsGLES && glsl_version>=130) {
++        fragment_source.insert(fragment_source.find("void main()"),
++            "uniform int BlurMode;\nuniform vec2 BlurStep;\nuniform vec4 BlurRegion;\nuniform float BlurAmount;\n"
++            "vec3 velaBackdrop(vec2 uv) {"
++            "vec2 size=vec2(textureSize(Texture,0)), at=uv*size-.5, f=fract(at), base=at-f;"
++            "vec2 g=1.-f, w0=g*g*g/6., w1=(4.-6.*f*f+3.*f*f*f)/6., w3=f*f*f/6., w2=1.-w0-w1-w3;"
++            "vec2 near=w0+w1, far=w2+w3, a=(base-.5+w1/near)/size, b=(base+1.5+w3/far)/size;"
++            "vec3 spline=(texture(Texture,a).rgb*near.x+texture(Texture,vec2(b.x,a.y)).rgb*far.x)*near.y"
++            "+(texture(Texture,vec2(a.x,b.y)).rgb*near.x+texture(Texture,b).rgb*far.x)*far.y;"
++            "return mix(texture(Texture,uv).rgb,spline,BlurAmount);}\n"
++            "vec3 velaReduce(vec2 uv) { vec2 p=1./vec2(textureSize(Texture,0));"
++            "return (texture(Texture,uv-p).rgb+texture(Texture,uv+p).rgb"
++            "+texture(Texture,uv+vec2(p.x,-p.y)).rgb+texture(Texture,uv+vec2(-p.x,p.y)).rgb)*.25;}\n"
++            "vec3 velaGauss(vec2 uv) { vec2 texel=BlurStep/vec2(textureSize(Texture,0));"
++            "vec3 sum=texture(Texture,uv).rgb; float total=1.; int reach=int(ceil(3.*BlurAmount));"
++            "for(int i=1;i<=reach;i+=2) { float x=float(i), k=-.5/(BlurAmount*BlurAmount);"
++            "float a=exp(k*x*x), b=exp(k*(x+1.)*(x+1.)), w=a+b; vec2 at=texel*(x+b/w);"
++            "sum+=(texture(Texture,uv+at).rgb+texture(Texture,uv-at).rgb)*w; total+=2.*w;}"
++            "return sum/total;}\n");
++        fragment_source.insert(fragment_source.find("Out_Color = Frag_Color *"),
++            "vec2 blurUV=BlurRegion.xy+Frag_UV*BlurRegion.zw;"
++            "if(BlurMode==1) Out_Color=vec4(velaBackdrop(blurUV),Frag_Color.a);"
++            "else if(BlurMode==2) Out_Color=vec4(velaReduce(blurUV),1.);"
++            "else if(BlurMode==3) Out_Color=vec4(velaGauss(blurUV),1.); else ");
++    }
++    ss << g_GlslVersionString << fragment_source;
+     shader = ss.str();
+ 
+     const GLchar* fragment_shader_with_version[1] = { shader.c_str() };
+@@ -334,6 +364,10 @@ static bool    ImGui_ImplOpenGL3_CreateDeviceObjects(gl_context *ctx)
+     CheckProgram(ctx->ShaderHandle, "shader program");
+     SPDLOG_DEBUG("g_ShaderHandle {}", ctx->ShaderHandle);
+ 
++    ctx->BlurMode=glGetUniformLocation(ctx->ShaderHandle,"BlurMode");
++    ctx->BlurStep=glGetUniformLocation(ctx->ShaderHandle,"BlurStep");
++    ctx->BlurRegion=glGetUniformLocation(ctx->ShaderHandle,"BlurRegion");
++    ctx->BlurAmount=glGetUniformLocation(ctx->ShaderHandle,"BlurAmount");
+     ctx->AttribLocationTex = glGetUniformLocation(ctx->ShaderHandle, "Texture");
+     ctx->AttribLocationProjMtx = glGetUniformLocation(ctx->ShaderHandle, "ProjMtx");
+     ctx->AttribLocationVtxPos = glGetAttribLocation(ctx->ShaderHandle, "Position");
+@@ -353,6 +387,12 @@ static bool    ImGui_ImplOpenGL3_CreateDeviceObjects(gl_context *ctx)
+ 
+ static void    ImGui_ImplOpenGL3_DestroyDeviceObjects(gl_context *ctx)
+ {
++    if (ctx->BlurTextures[0]) {
++        glDeleteTextures(3,ctx->BlurTextures);
++        glDeleteFramebuffers(3,ctx->BlurFramebuffers);
++        for (int i=0;i<3;++i) ctx->BlurTextures[i]=ctx->BlurFramebuffers[i]=0;
++        ctx->BlurWidth=ctx->BlurHeight=0;
++    }
+     if (ctx->VboHandle)        { glDeleteBuffers(1, &ctx->VboHandle); ctx->VboHandle = 0; }
+     if (ctx->ElementsHandle)   { glDeleteBuffers(1, &ctx->ElementsHandle); ctx->ElementsHandle = 0; }
+     if (ctx->ShaderHandle && ctx->VertHandle) { glDetachShader(ctx->ShaderHandle, ctx->VertHandle); }
+@@ -540,6 +580,7 @@ static void ImGui_ImplOpenGL3_SetupRenderState(ImDrawData* draw_data, int fb_wid
+     };
+     glUseProgram(g_current_ctx->ShaderHandle);
+     glUniform1i(g_current_ctx->AttribLocationTex, 0);
++    glUniform1i(g_current_ctx->BlurMode,0);
+     glUniformMatrix4fv(g_current_ctx->AttribLocationProjMtx, 1, GL_FALSE, &ortho_projection[0][0]);
+ 
+     if (g_GlVersion >= 330)
+@@ -561,6 +602,13 @@ static void ImGui_ImplOpenGL3_SetupRenderState(ImDrawData* draw_data, int fb_wid
+     glVertexAttribPointer(g_current_ctx->AttribLocationVtxColor, 4, GL_UNSIGNED_BYTE, GL_TRUE,  sizeof(ImDrawVert), (GLvoid*)IM_OFFSETOF(ImDrawVert, col));
+ }
+ 
++bool ImGui_ImplOpenGL3_SupportsBlur()
++{
++    return !g_IsGLES && g_GlVersion>=300 && glad_glBlitFramebuffer!=nullptr && !params.gl_dont_flip;
++}
++
++#include "vela_blur_gl.h"
++
+ // OpenGL3 Render function.
+ // (this used to be set in io.RenderDrawListsFn and called by ImGui::Render(), but you can now call this directly from your main loop)
+ // Note that this implementation is little overcomplicated because we are saving/setting up/restoring every OpenGL state explicitly, in order to be able to run within any OpenGL engine that doesn't do so.
+@@ -614,6 +662,8 @@ void    ImGui_ImplOpenGL3_RenderDrawData(ImDrawData* draw_data)
+     GLboolean last_srgb_enabled = glIsEnabled(GL_FRAMEBUFFER_SRGB);
+     GLboolean last_enable_primitive_restart = (!g_IsGLES && g_GlVersion >= 310) ? glIsEnabled(GL_PRIMITIVE_RESTART) : GL_FALSE;
+ 
++    const auto blur_region=vela_blur_region(fb_width,fb_height,draw_data->FramebufferScale.x,draw_data->FramebufferScale.y);
++    bool blur_ready=vela_blur_available && vela_gl_capture(g_current_ctx,blur_region,fb_height);
+     // Setup desired GL state
+     // Recreate the VAO every time (this is to easily allow multiple GL contexts to be rendered to. VAO are not shared among GL contexts)
+     // The renderer would actually work without any VAO bound, but then our VertexAttrib calls would overwrite the default one currently bound.
+@@ -622,6 +672,10 @@ void    ImGui_ImplOpenGL3_RenderDrawData(ImDrawData* draw_data)
+         glGenVertexArrays(1, &vertex_array_object);
+ 
+     ImGui_ImplOpenGL3_SetupRenderState(draw_data, fb_width, fb_height, vertex_array_object);
++    if (blur_ready) {
++        blur_ready=vela_gl_blur(g_current_ctx,blur_region);
++        ImGui_ImplOpenGL3_SetupRenderState(draw_data, fb_width, fb_height, vertex_array_object);
++    }
+ 
+     // Will project scissor/clipping rectangles into framebuffer space
+     ImVec2 clip_off = draw_data->DisplayPos;         // (0,0) unless using multi-viewports
+@@ -667,7 +721,16 @@ void    ImGui_ImplOpenGL3_RenderDrawData(ImDrawData* draw_data)
+                         glScissor((int)clip_rect.x, (int)clip_rect.y, (int)clip_rect.z, (int)clip_rect.w);
+ 
+                     // Bind texture, Draw
+-                    glBindTexture(GL_TEXTURE_2D, (GLuint)(intptr_t)pcmd->TextureId);
++                    const bool blur_command=pcmd->TextureId==vela_blur_texture();
++                    if (blur_command && !blur_ready) continue;
++                    glUniform1i(g_current_ctx->BlurMode,blur_command ? 1 : 0);
++                    if (blur_command) {
++                        const auto& b=blur_region; // GL textures start at the bottom
++                        glUniform1f(g_current_ctx->BlurAmount,b.smoothness);
++                        glUniform4f(g_current_ctx->BlurRegion,b.origin[0],
++                            b.height/(4.f*b.texture_height)-b.origin[1],b.scale[0],-b.scale[1]);
++                    }
++                    glBindTexture(GL_TEXTURE_2D,blur_command ? g_current_ctx->BlurTextures[1] : (GLuint)(intptr_t)pcmd->TextureId);
+                     //#if IMGUI_IMPL_OPENGL_MAY_HAVE_VTX_OFFSET
+                     if (g_GlVersion >= 320) // OGL and OGL ES
+                         glDrawElementsBaseVertex(GL_TRIANGLES, (GLsizei)pcmd->ElemCount, sizeof(ImDrawIdx) == 2 ? GL_UNSIGNED_SHORT : GL_UNSIGNED_INT, (void*)(intptr_t)(pcmd->IdxOffset * sizeof(ImDrawIdx)), (GLint)pcmd->VtxOffset);
+diff --git a/src/gl/gl_renderer.h b/src/gl/gl_renderer.h
+index 8cfa642..7905a35 100644
+--- a/src/gl/gl_renderer.h
++++ b/src/gl/gl_renderer.h
+@@ -33,6 +33,9 @@ struct gl_context
+ {
+     void *ctx;
+     GLuint FontTexture = 0;
++    GLuint BlurTextures[3]={}, BlurFramebuffers[3]={}; // full-size capture, then two reduced
++    int BlurWidth=0, BlurHeight=0;
++    GLint BlurMode=-1, BlurStep=-1, BlurRegion=-1, BlurAmount=-1;
+     GLuint ShaderHandle = 0, VertHandle = 0, FragHandle = 0;
+     int AttribLocationTex = 0, AttribLocationProjMtx = 0;                                // Uniforms location
+     int AttribLocationVtxPos = 0, AttribLocationVtxUV = 0, AttribLocationVtxColor = 0; // Vertex attributes location
+@@ -43,6 +46,8 @@ struct gl_context
+ 
+ void GetOpenGLVersion(int& major, int& minor, bool& isGLES);
+ 
++bool ImGui_ImplOpenGL3_SupportsBlur();
++
+ // Backend API
+ IMGUI_IMPL_API bool     ImGui_ImplOpenGL3_Init(gl_context* ctx, const char* glsl_version = nullptr);
+ IMGUI_IMPL_API void     ImGui_ImplOpenGL3_Shutdown(gl_context* ctx);
+diff --git a/src/gl/vela_blur_gl.h b/src/gl/vela_blur_gl.h
+new file mode 100644
+index 0000000..964d354
+--- /dev/null
++++ b/src/gl/vela_blur_gl.h
+@@ -0,0 +1,89 @@
++#pragma once
++// Copy the scene under the panel. Called inside the renderer's state
++// backup/restore scope, before any HUD draw.
++static bool vela_gl_capture(gl_context* ctx,const VelaBlurRegion& roi,int fb_height)
++{
++    if (!vela_blur_request.active || roi.width<=0 || roi.height<=0 || !glBlitFramebuffer)
++        return false;
++    GLint read_fb,draw_fb,unpack_buffer;
++    glGetIntegerv(GL_PIXEL_UNPACK_BUFFER_BINDING,&unpack_buffer);
++    glBindBuffer(GL_PIXEL_UNPACK_BUFFER,0);
++    glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING,&read_fb);
++    glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING,&draw_fb);
++    const GLint source=params.gl_bind_framebuffer>=0 ? params.gl_bind_framebuffer : draw_fb;
++    glBindFramebuffer(GL_READ_FRAMEBUFFER,source);
++    GLint source_read_buffer;
++    glGetIntegerv(GL_READ_BUFFER,&source_read_buffer);
++    if (source==0) glReadBuffer(GL_BACK);
++    glDisable(GL_SCISSOR_TEST);
++    glDisable(GL_FRAMEBUFFER_SRGB); // Capture SDR code values; HUD renderer also writes code values.
++    if (!ctx->BlurTextures[0]) {
++        glGenTextures(3,ctx->BlurTextures);
++        glGenFramebuffers(3,ctx->BlurFramebuffers);
++    }
++    bool ok=true;
++    if (ctx->BlurWidth!=roi.width || ctx->BlurHeight!=roi.height) {
++        for (int i=0;i<3;++i) {
++            glBindTexture(GL_TEXTURE_2D,ctx->BlurTextures[i]);
++            glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR);
++            glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_LINEAR);
++            glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_CLAMP_TO_EDGE);
++            glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE);
++            // Multisampled frames resolve only into the same format and size.
++            // The reduced images keep two more bits against banding.
++            if (!i) glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA8,roi.width,roi.height,0,GL_RGBA,GL_UNSIGNED_BYTE,nullptr);
++            else glTexImage2D(GL_TEXTURE_2D,0,GL_RGB10_A2,roi.texture_width,roi.texture_height,0,
++                GL_RGBA,GL_UNSIGNED_INT_2_10_10_10_REV,nullptr);
++            glBindFramebuffer(GL_DRAW_FRAMEBUFFER,ctx->BlurFramebuffers[i]);
++            glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_TEXTURE_2D,ctx->BlurTextures[i],0);
++            ok=ok && glCheckFramebufferStatus(GL_DRAW_FRAMEBUFFER)==GL_FRAMEBUFFER_COMPLETE;
++        }
++        ctx->BlurWidth=ok ? roi.width : 0; ctx->BlurHeight=ok ? roi.height : 0;
++    }
++    glBindFramebuffer(GL_DRAW_FRAMEBUFFER,ctx->BlurFramebuffers[0]);
++    if (ok)
++        glBlitFramebuffer(roi.x,fb_height-roi.y-roi.height,roi.x+roi.width,fb_height-roi.y,
++            0,0,roi.width,roi.height,GL_COLOR_BUFFER_BIT,GL_NEAREST);
++    if (source==0) glReadBuffer(source_read_buffer);
++    glBindBuffer(GL_PIXEL_UNPACK_BUFFER,unpack_buffer);
++    glBindFramebuffer(GL_READ_FRAMEBUFFER,read_fb);
++    glBindFramebuffer(GL_DRAW_FRAMEBUFFER,draw_fb);
++    return ok;
++}
++// Reduce and blur the copy into BlurTextures[1]. Runs with the HUD's program and
++// buffers bound; the caller sets the render state up again afterwards.
++static bool vela_gl_blur(gl_context* ctx,const VelaBlurRegion& roi)
++{
++    if (ctx->BlurMode<0) return false;
++    GLint draw_fb;
++    glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING,&draw_fb);
++    GLint origin=GL_LOWER_LEFT; // glClipControl may turn the target upside down
++    if (glad_glClipControl || glad_glClipControlEXT) glGetIntegerv(GL_CLIP_ORIGIN,&origin);
++    const float up=origin==GL_UPPER_LEFT ? -1.f : 1.f;
++    ImDrawVert triangle[3]={};
++    for (int i=0;i<3;++i) {
++        const float u=(i&1)*2.f, v=(i>>1)*2.f;
++        triangle[i].pos=ImVec2(u*2.f-1.f,(v*2.f-1.f)*up);
++        triangle[i].uv=ImVec2(u,v);
++    }
++    glBufferData(GL_ARRAY_BUFFER,sizeof(triangle),triangle,GL_STREAM_DRAW);
++    const float identity[16]={1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1};
++    glUniformMatrix4fv(ctx->AttribLocationProjMtx,1,GL_FALSE,identity);
++    glUniform1f(ctx->BlurAmount,roi.sigma);
++    glDisable(GL_BLEND);
++    glDisable(GL_SCISSOR_TEST);
++    glViewport(0,0,roi.texture_width,roi.texture_height);
++    const struct { int source, target, mode; float x, y; } passes[3]={{0,1,2,0,0},{1,2,3,1,0},{2,1,3,0,1}};
++    for (const auto& pass : passes) {
++        const bool reduce=pass.mode==2;
++        glBindFramebuffer(GL_DRAW_FRAMEBUFFER,ctx->BlurFramebuffers[pass.target]);
++        glBindTexture(GL_TEXTURE_2D,ctx->BlurTextures[pass.source]);
++        glUniform1i(ctx->BlurMode,pass.mode);
++        glUniform2f(ctx->BlurStep,pass.x,pass.y);
++        glUniform4f(ctx->BlurRegion,0,0,reduce ? 4.f*roi.texture_width/roi.width : 1.f,
++            reduce ? 4.f*roi.texture_height/roi.height : 1.f);
++        glDrawArrays(GL_TRIANGLES,0,3);
++    }
++    glBindFramebuffer(GL_DRAW_FRAMEBUFFER,draw_fb);
++    return true;
++}
+diff --git a/src/gpu_fdinfo.cpp b/src/gpu_fdinfo.cpp
+index c2310e1..f1ce293 100644
+--- a/src/gpu_fdinfo.cpp
++++ b/src/gpu_fdinfo.cpp
+@@ -1,3 +1,4 @@
++#include <sstream>
+ #include "gpu_fdinfo.h"
+ 
+ #ifndef TEST_ONLY
+diff --git a/src/hud_elements.cpp b/src/hud_elements.cpp
+index b9310b3..9f80683 100644
+--- a/src/hud_elements.cpp
++++ b/src/hud_elements.cpp
+@@ -144,6 +144,8 @@ R format_units(T value, const char*& unit)
+ void HudElements::convert_colors(const struct overlay_params& params)
+ {
+     HUDElements.colors.update = false;
++    HUDElements.vela_transfer = params.transfer_function;
++    HUDElements.vela_alpha = params.alpha;
+     auto convert = [&params](unsigned color) -> ImVec4 {
+         ImVec4 fc = ImGui::ColorConvertU32ToFloat4(color);
+         fc.w = params.alpha;
+@@ -199,6 +201,20 @@ void HudElements::convert_colors(const struct overlay_params& params)
+     style.WindowRounding = params.round_corners;
+ }
+ 
++ImVec4 HudElements::vela_color(float r, float g, float b, float a) const
++{
++    ImVec4 fc(r, g, b, a * vela_alpha);
++    if (colors.convert) {
++        switch (vela_transfer) {
++            case PQ: return LinearToPQ(SRGBToLinear(fc));
++            case HLG: return LinearToHLG(SRGBToLinear(fc));
++            case SRGB: return SRGBToLinear(fc);
++            default: break;
++        }
++    }
++    return fc;
++}
++
+ void HudElements::convert_colors(bool do_conv, const struct overlay_params& params)
+ {
+     HUDElements.colors.convert = do_conv;
+diff --git a/src/hud_elements.h b/src/hud_elements.h
+index 70deb51..1a4c3e2 100644
+--- a/src/hud_elements.h
++++ b/src/hud_elements.h
+@@ -119,6 +119,11 @@ class HudElements{
+         static void ftrace();
+ 
+         void convert_colors(const struct overlay_params& params);
++        // Vela: an sRGB colour through the surface transfer function last used
++        // by convert_colors, so fixed status colours follow HDR surfaces too.
++        ImVec4 vela_color(float r, float g, float b, float a) const;
++        int vela_transfer = 0;
++        float vela_alpha = 1.f;
+         void convert_colors(bool do_conv, const struct overlay_params& params);
+         struct hud_colors {
+             bool convert, update;
+diff --git a/src/keybinds.cpp b/src/keybinds.cpp
+index 28b4f55..4531459 100644
+--- a/src/keybinds.cpp
++++ b/src/keybinds.cpp
+@@ -8,6 +8,7 @@
+ #include "timing.hpp"
+ #include "logging.h"
+ #include "keybinds.h"
++#include "vela_capsule_shape.h"
+ #include "fps_metrics.h"
+ #include "fps_limiter.h"
+ 
+@@ -91,6 +92,14 @@ void check_keybinds(struct overlay_params& params){
+       last_f12_press = now;
+    }
+ 
++   // Vela Capsule HUD: open or close the detail panel.
++   static Clock::time_point vela_capsule_press;
++   if (real_params->vela_capsule && now - vela_capsule_press >= keyPressDelay &&
++       keys_are_pressed(real_params->vela_capsule_toggle)) {
++      vela_capsule_press = now;
++      vela_capsule_key_open = !vela_capsule_key_open.load();
++   }
++
+    if (elapsedF12 >= keyPressDelay &&
+        keys_are_pressed(real_params->reset_fps_metrics)) {
+       last_f12_press = now;
+diff --git a/src/meson.build b/src/meson.build
+index df7a164..372051a 100644
+--- a/src/meson.build
++++ b/src/meson.build
+@@ -35,9 +35,11 @@ conf_data.set('version', describe_ver)
+ overlay_shaders = [
+   'overlay.frag',
+   'overlay.vert',
++  'vela_blur.frag',
++  'vela_blur.vert',
+ ]
+ overlay_spv = []
+-foreach s : ['overlay.frag', 'overlay.vert']
++foreach s : overlay_shaders
+   overlay_spv += custom_target(
+     s + '.spv.h', input : s, output : s + '.spv.h',
+     command : [glslang, '-V', '-x', '-o', '@OUTPUT@', '@INPUT@'])
+diff --git a/src/overlay.cpp b/src/overlay.cpp
+index 3ec7d60..60e335e 100644
+--- a/src/overlay.cpp
++++ b/src/overlay.cpp
+@@ -10,6 +10,10 @@
+ #include <filesystem.h>
+ // #include <sys/stat.h>
+ #include "overlay.h"
++#include "vela_background.h"
++#include "vela_blur.h"
++#include "vela_capsule.h"
++#include "vela_sections.h"
+ #include "cpu.h"
+ #include "gpu.h"
+ #include "hud_elements.h"
+@@ -352,6 +356,7 @@ void position_layer(struct swapchain_stats& data, const struct overlay_params& p
+    unsigned width = ImGui::GetIO().DisplaySize.x;
+    unsigned height = ImGui::GetIO().DisplaySize.y;
+    float margin = 10.0f;
++   // Shadow appearance must never change the HUD anchor or its margin.
+    if (real_params->offset_x > 0 || real_params->offset_y > 0 || real_params->enabled[OVERLAY_PARAM_ENABLED_hud_no_margin])
+       margin = 0.0f;
+ 
+@@ -664,11 +669,22 @@ void render_imgui(swapchain_stats& data, struct overlay_params& params, ImVec2&
+       config_cv.wait(lock, []{ return config_ready; });
+    }
+    // data.engine = EngineTypes::GAMESCOPE;
++   vela_blur_request.active = false;
+    HUDElements.sw_stats = &data;
+    auto real_params = get_params();
+    if (real_params)
+       HUDElements.params = real_params;
+ 
++   // Preserve the content box when adding padding. Shadow appearance does not
++   // participate in geometry; the selected screen anchor remains authoritative.
++   const auto base_padding = ImGui::GetStyle().WindowPadding;
++   const float border_padding = real_params->vela_border_alpha > 0.f && real_params->vela_border_width > 0.f && std::isfinite(real_params->vela_border_width)
++       ? std::clamp(real_params->vela_border_width, 0.f, 8.f) + 2.f : 0.f;
++   const float requested_padding = std::isfinite(real_params->vela_padding)
++       ? std::clamp(real_params->vela_padding, 0.f, 64.f) : 5.f;
++   const float content_padding = std::max(requested_padding, border_padding);
++   const float padding_delta_x = content_padding - std::max(base_padding.x, border_padding);
++   const float padding_delta_y = content_padding - std::max(base_padding.y, border_padding);
+    HUDElements.is_vulkan = is_vulkan;
+    ImGui::GetIO().FontGlobalScale = real_params->font_scale;
+    static float ralign_width = 0, old_scale = 0;
+@@ -680,6 +696,9 @@ void render_imgui(swapchain_stats& data, struct overlay_params& params, ImVec2&
+    } else {
+       window_size = ImVec2(real_params->width, real_params->height);
+    }
++   // A horizontal HUD already spans the viewport; its outer width stays fixed.
++   if (!real_params->enabled[OVERLAY_PARAM_ENABLED_horizontal])
++       window_size.x = std::max(1.f, window_size.x + 2.f * padding_delta_x);
+    unsigned height = io.DisplaySize.y;
+    auto now = Clock::now();
+ 
+@@ -691,8 +710,22 @@ void render_imgui(swapchain_stats& data, struct overlay_params& params, ImVec2&
+    if(real_params->enabled[OVERLAY_PARAM_ENABLED_horizontal])
+       table_flags = ImGuiTableFlags_NoClip | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_NoHostExtendX;
+ 
+-   if (!real_params->no_display && !steam_focused && get_params()->table_columns){
++   if (!real_params->no_display && !steam_focused && real_params->vela_capsule) {
++      vela_capsule_window(data, *real_params, window_size, gui_open);
++      if((now - logger->last_log_end()) < 12s && !logger->is_active())
++         render_benchmark(data, params, window_size, height, now);
++   } else if (!real_params->no_display && !steam_focused && vela_sections_fit(*real_params)) {
++      vela_sections_window(data, *real_params, window_size, gui_open, logger->is_active());
++      if((now - logger->last_log_end()) < 12s && !logger->is_active())
++         render_benchmark(data, params, window_size, height, now);
++   } else if (!real_params->no_display && !steam_focused && get_params()->table_columns){
++      ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(content_padding, content_padding));
+       ImGui::Begin("Main", &gui_open, ImGuiWindowFlags_NoDecoration);
++      vela_shadow_draw(real_params->vela_shadow_alpha, real_params->vela_shadow_color,
++                       real_params->round_corners, real_params->vela_shadow_offset_x, real_params->vela_shadow_offset_y);
++      vela_blur_draw(real_params->vela_background_blur, real_params->round_corners);
++      vela_background_draw(real_params->vela_background_noise,
++                           real_params->background_alpha, real_params->round_corners);
+       if (ImGui::BeginTable("hud", real_params->table_columns, table_flags )) {
+          HUDElements.place = 0;
+          for (auto& func : HUDElements.ordered_functions){
+@@ -718,8 +751,11 @@ void render_imgui(swapchain_stats& data, struct overlay_params& params, ImVec2&
+ 
+       if(logger->is_active())
+          ImGui::GetWindowDrawList()->AddCircleFilled(ImVec2(data.main_window_pos.x + window_size.x - 15, data.main_window_pos.y + 15), 10, real_params->engine_color, 20);
+-      window_size = ImVec2(window_size.x, ImGui::GetCursorPosY() + 10.0f);
++      vela_border_draw(real_params->vela_border_width, real_params->vela_border_alpha,
++                       real_params->vela_border_color, real_params->round_corners);
++      window_size = ImVec2(window_size.x, ImGui::GetCursorPosY() + 10.0f + padding_delta_y);
+       ImGui::End();
++      ImGui::PopStyleVar();
+       if((now - logger->last_log_end()) < 12s && !logger->is_active())
+          render_benchmark(data, params, window_size, height, now);
+    }
+diff --git a/src/overlay.frag b/src/overlay.frag
+index dc6bb00..995bfa3 100644
+--- a/src/overlay.frag
++++ b/src/overlay.frag
+@@ -8,7 +8,27 @@ layout(location = 0) in struct{
+     vec2 UV;
+ } In;
+ 
++layout(push_constant) uniform BlurConstants {
++    layout(offset=16) float smoothness; float sigma; float mode; float linear; vec4 region;
++} pc;
++// Enlarge the reduced, blurred scene. Bilinear alone shows its texel grid; the
++// cubic B-spline, in four fetches, does not.
++vec3 velaBackdrop(vec2 uv) {
++    vec2 size=vec2(textureSize(sTexture,0)), at=uv*size-.5, f=fract(at), base=at-f;
++    vec2 g=1.-f, w0=g*g*g/6., w1=(4.-6.*f*f+3.*f*f*f)/6., w3=f*f*f/6., w2=1.-w0-w1-w3;
++    vec2 near=w0+w1, far=w2+w3, a=(base-.5+w1/near)/size, b=(base+1.5+w3/far)/size;
++    vec3 spline=(texture(sTexture,a).rgb*near.x+texture(sTexture,vec2(b.x,a.y)).rgb*far.x)*near.y
++        +(texture(sTexture,vec2(a.x,b.y)).rgb*near.x+texture(sTexture,b).rgb*far.x)*far.y;
++    return mix(texture(sTexture,uv).rgb,spline,pc.smoothness);
++}
+ void main()
+ {
+-    fColor = In.Color * vec4(1, 1, 1, texture(sTexture, In.UV.st).r);
++    if (pc.mode < .5) {
++        fColor = In.Color * vec4(1,1,1,texture(sTexture,In.UV).r);
++    } else {
++        vec3 c=velaBackdrop(pc.region.xy+In.UV*pc.region.zw);
++        // Linear surfaces were blurred gamma encoded, see vela_blur.frag.
++        if (pc.linear > .5) c=sign(c)*pow(abs(c),vec3(2.2));
++        fColor=vec4(c,In.Color.a);
++    }
+ }
+diff --git a/src/overlay_params.cpp b/src/overlay_params.cpp
+index bd6296d..7215c3c 100644
+--- a/src/overlay_params.cpp
++++ b/src/overlay_params.cpp
+@@ -162,6 +162,7 @@ parse_string_to_keysym_vec(const char *str)
+ #define parse_toggle_fps_limit      parse_string_to_keysym_vec
+ #define parse_toggle_preset         parse_string_to_keysym_vec
+ #define parse_reset_fps_metrics     parse_string_to_keysym_vec
++#define parse_vela_capsule_toggle   parse_string_to_keysym_vec
+ 
+ #else
+ #define parse_toggle_hud(x)            {}
+@@ -173,6 +174,7 @@ parse_string_to_keysym_vec(const char *str)
+ #define parse_toggle_fps_limit(x)      {}
+ #define parse_toggle_preset(x)         {}
+ #define parse_reset_fps_metrics(x)     {}
++#define parse_vela_capsule_toggle(x)   {}
+ #endif
+ 
+ // NOTE: This is NOT defined as an OVERLAY_PARAM and will be called manually
+@@ -556,6 +558,24 @@ parse_ftrace(const char *str) {
+ #define parse_autostart_log(s) parse_unsigned(s)
+ #define parse_gl_bind_framebuffer(s) parse_unsigned(s)
+ #define parse_gl_dont_flip(s) parse_unsigned(s) != 0
++#define parse_vela_background_blur(s) parse_float(s)
++#define parse_vela_padding(s) parse_float(s)
++#define parse_vela_shadow_alpha(s) parse_float(s)
++#define parse_vela_shadow_blur(s) parse_float(s)
++#define parse_vela_shadow_offset_x(s) parse_float(s)
++#define parse_vela_shadow_offset_y(s) parse_float(s)
++#define parse_vela_shadow_color(s) parse_color(s)
++#define parse_vela_border_width(s) parse_float(s)
++#define parse_vela_border_alpha(s) parse_float(s)
++#define parse_vela_border_color(s) parse_color(s)
++#define parse_vela_background_noise(s) parse_float(s)
++#define parse_vela_background_frost(s) parse_float(s)
++#define parse_vela_sections(s) parse_unsigned(s)
++#define parse_vela_capsule(s) parse_unsigned(s)
++#define parse_vela_capsule_pinned(s) parse_unsigned(s)
++#define parse_vela_capsule_animations(s) parse_unsigned(s)
++#define parse_vela_capsule_events(s) parse_unsigned(s)
++#define parse_vela_capsule_demo(s) parse_unsigned(s)
+ #define parse_round_corners(s) parse_unsigned(s)
+ #define parse_fcat_overlay_width(s) parse_unsigned(s)
+ #define parse_fcat_screen_edge(s) parse_unsigned(s)
+@@ -870,6 +890,24 @@ static void set_param_defaults(struct overlay_params *params){
+    params->fps_color = { 0xb22222, 0xfdfd09, 0x39f900 };
+    params->fps_value = { 30, 60 };
+    params->round_corners = 0;
++   params->vela_background_noise = 0;
++   params->vela_background_frost = 0;
++   params->vela_background_blur = 0;
++   params->vela_padding = 5;
++   params->vela_shadow_alpha = 0;
++   params->vela_shadow_blur = 16;
++   params->vela_shadow_offset_x = 0;
++   params->vela_shadow_offset_y = 4;
++   params->vela_shadow_color = 0;
++   params->vela_border_width = 0;
++   params->vela_border_alpha = 1;
++   params->vela_border_color = 0x414141;
++   params->vela_sections = 1;
++   params->vela_capsule = 0;
++   params->vela_capsule_pinned = 0;
++   params->vela_capsule_animations = 1;
++   params->vela_capsule_events = 1;
++   params->vela_capsule_demo = 0;
+    params->battery_color =0xff9078;
+    params->fsr_steam_sharpness = -1;
+    params->picmip = -17;
+@@ -922,6 +960,7 @@ parse_overlay_config(struct overlay_params *params,
+    params->toggle_hud_position = { XKB_KEY_Shift_R, XKB_KEY_F11 };
+    params->toggle_preset = { XKB_KEY_Shift_R, XKB_KEY_F10 };
+    params->reset_fps_metrics = { XKB_KEY_Shift_R, XKB_KEY_F9};
++   params->vela_capsule_toggle = { XKB_KEY_Shift_L, XKB_KEY_F8 };
+    params->toggle_fps_limit = { XKB_KEY_Shift_L, XKB_KEY_F1 };
+    params->toggle_logging = { XKB_KEY_Shift_L, XKB_KEY_F2 };
+    params->reload_cfg = { XKB_KEY_Shift_L, XKB_KEY_F4 };
+@@ -1060,7 +1099,15 @@ parse_overlay_config(struct overlay_params *params,
+                                  params->font_file_text,
+                                  params->font_glyph_ranges,
+                                  params->font_scale,
+-                                 params->font_size_secondary
++                                 params->font_size_secondary,
++                                 params->round_corners,
++                                 params->vela_shadow_blur,
++                                 params->vela_shadow_offset_x,
++                                 params->vela_shadow_offset_y,
++                                 params->vela_capsule,
++                                 params->vela_padding,
++                                 params->vela_border_width,
++                                 params->vela_border_alpha
+                                 );
+ 
+    // check if user specified an env for fps limiter instead
+diff --git a/src/overlay_params.h b/src/overlay_params.h
+index 7f0795d..d530033 100644
+--- a/src/overlay_params.h
++++ b/src/overlay_params.h
+@@ -204,6 +204,25 @@ struct Tracepoint;
+    OVERLAY_PARAM_CUSTOM(table_columns)               \
+    OVERLAY_PARAM_CUSTOM(blacklist)                   \
+    OVERLAY_PARAM_CUSTOM(autostart_log)               \
++   OVERLAY_PARAM_CUSTOM(vela_background_blur)         \
++   OVERLAY_PARAM_CUSTOM(vela_padding)                 \
++   OVERLAY_PARAM_CUSTOM(vela_shadow_alpha)            \
++   OVERLAY_PARAM_CUSTOM(vela_shadow_blur)             \
++   OVERLAY_PARAM_CUSTOM(vela_shadow_offset_x)         \
++   OVERLAY_PARAM_CUSTOM(vela_shadow_offset_y)         \
++   OVERLAY_PARAM_CUSTOM(vela_shadow_color)            \
++   OVERLAY_PARAM_CUSTOM(vela_border_width)            \
++   OVERLAY_PARAM_CUSTOM(vela_border_alpha)            \
++   OVERLAY_PARAM_CUSTOM(vela_border_color)            \
++   OVERLAY_PARAM_CUSTOM(vela_background_noise)        \
++   OVERLAY_PARAM_CUSTOM(vela_background_frost)        \
++   OVERLAY_PARAM_CUSTOM(vela_sections)                \
++   OVERLAY_PARAM_CUSTOM(vela_capsule)                 \
++   OVERLAY_PARAM_CUSTOM(vela_capsule_pinned)          \
++   OVERLAY_PARAM_CUSTOM(vela_capsule_animations)      \
++   OVERLAY_PARAM_CUSTOM(vela_capsule_events)          \
++   OVERLAY_PARAM_CUSTOM(vela_capsule_demo)            \
++   OVERLAY_PARAM_CUSTOM(vela_capsule_toggle)          \
+    OVERLAY_PARAM_CUSTOM(round_corners)               \
+    OVERLAY_PARAM_CUSTOM(fsr_steam_sharpness)         \
+    OVERLAY_PARAM_CUSTOM(fcat_screen_edge)            \
+@@ -295,6 +314,24 @@ struct overlay_params {
+    unsigned height;
+    int offset_x, offset_y;
+    float round_corners;
++   float vela_background_noise;
++   float vela_background_frost;
++   float vela_background_blur;
++   float vela_padding;
++   float vela_shadow_alpha;
++   float vela_shadow_blur;
++   float vela_shadow_offset_x;
++   float vela_shadow_offset_y;
++   unsigned vela_shadow_color;
++   float vela_border_width;
++   float vela_border_alpha;
++   unsigned vela_border_color;
++   unsigned vela_sections;
++   unsigned vela_capsule;
++   unsigned vela_capsule_pinned;
++   unsigned vela_capsule_animations;
++   unsigned vela_capsule_events;
++   unsigned vela_capsule_demo;
+    unsigned vsync;
+    int gl_vsync;
+    int gl_bind_framebuffer {0};
+@@ -328,6 +365,7 @@ struct overlay_params {
+    std::vector<KeySym> upload_logs;
+    std::vector<KeySym> toggle_hud_position;
+    std::vector<KeySym> reset_fps_metrics;
++   std::vector<KeySym> vela_capsule_toggle;
+    std::string time_format, output_folder, output_file;
+    std::string pci_dev;
+    std::string media_player_name;
+diff --git a/src/vela_background.h b/src/vela_background.h
+new file mode 100644
+index 0000000..00dfa6c
+--- /dev/null
++++ b/src/vela_background.h
+@@ -0,0 +1,170 @@
++#pragma once
++// Vela experimental background. Alpha-only atlas textures work in both existing
++// MangoHud renderers, without extra GPU resources or game-frame readback.
++#include <algorithm>
++#include <cmath>
++#include <cstdint>
++#include "imgui.h"
++
++inline void vela_background_reserve(ImFontAtlas* atlas)
++{
++    atlas->AddCustomRectRegular(64, 64);
++    atlas->AddCustomRectRegular(512, 512);
++    atlas->AddCustomRectRegular(64, 64); // Dark grain, separate from light grain.
++}
++
++inline float vela_shape_distance(float x, float y, float radius)
++{
++    const float qx = std::abs(x - 256.f) - 160.f + radius;
++    const float qy = std::abs(y - 256.f) - 160.f + radius;
++    return std::min(std::max(qx, qy), 0.f) + std::hypot(std::max(qx, 0.f), std::max(qy, 0.f)) - radius;
++}
++
++inline void vela_background_bake(ImFontAtlas* atlas, float rounding, float blur, float offset_x, float offset_y)
++{
++    rounding = std::isfinite(rounding) ? std::clamp(rounding, 0.f, 100.f) : 0.f;
++    blur = std::isfinite(blur) ? std::clamp(blur, 0.f, 40.f) : 16.f;
++    offset_x = std::isfinite(offset_x) ? std::clamp(offset_x, -40.f, 40.f) : 0.f;
++    offset_y = std::isfinite(offset_y) ? std::clamp(offset_y, -40.f, 40.f) : 4.f;
++    unsigned char* pixels;
++    int width, height;
++    atlas->GetTexDataAsAlpha8(&pixels, &width, &height);
++    for (int index = 0; index < 3; ++index) {
++        const auto* rect = atlas->GetCustomRectByIndex(index);
++        for (int y = 0; y < rect->Height; ++y) {
++            for (int x = 0; x < rect->Width; ++x) {
++                unsigned char alpha;
++                if (index != 1) {
++                    uint32_t seed = uint32_t(x + y * 64 + 1) * 0x9e3779b9u;
++                    seed ^= seed >> 16;
++                    seed *= 0x85ebca6bu;
++                    seed ^= seed >> 13;
++                    // Difference of two samples clusters near zero; cap contrast at
++                    // 31/255 even with the opacity control at 100%.
++                    const int grain = int((seed >> 24) & 255) - int((seed >> 8) & 255);
++                    alpha = static_cast<unsigned char>(std::max(0, index == 0 ? grain : -grain) / 8);
++                } else {
++                    // A precomputed rounded shadow, with the panel's interior
++                    // knocked out so transparent backgrounds stay transparent.
++                    const float px = x + .5f, py = y + .5f;
++                    const float outside = std::clamp(vela_shape_distance(px, py, rounding) + .5f, 0.f, 1.f);
++                    const float distance = vela_shape_distance(px - offset_x, py - offset_y, rounding);
++                    const float coverage = blur > 0.f
++                        ? .5f * std::erfc(distance / (1.41421356f * std::max(.1f, blur / 3.f)))
++                        : std::clamp(.5f - distance, 0.f, 1.f);
++                    alpha = static_cast<unsigned char>(std::round(255.f * outside * coverage));
++                }
++                pixels[(rect->Y + y) * width + rect->X + x] = alpha;
++            }
++        }
++    }
++}
++
++inline float vela_background_clamp(float value)
++{
++    return std::isfinite(value) ? std::clamp(value, 0.f, 1.f) : 0.f;
++}
++
++inline void vela_background_draw(float noise, float opacity, float rounding)
++{
++    noise = vela_background_clamp(noise);
++    opacity = vela_background_clamp(opacity);
++    if (noise == 0.f || opacity == 0.f)
++        return;
++    auto* atlas = ImGui::GetIO().Fonts;
++    if (atlas->CustomRects.Size < 3)
++        return;
++    auto* draw = ImGui::GetWindowDrawList();
++    const ImVec2 pos = ImGui::GetWindowPos(), size = ImGui::GetWindowSize();
++    const float radius = std::clamp(rounding, 0.f, std::min(size.x, size.y) * .5f);
++    draw->PushClipRect(pos, ImVec2(pos.x + size.x, pos.y + size.y), false);
++    if (noise > 0.f) {
++        ImVec2 uv0, uv1, dark_uv0, dark_uv1;
++        atlas->CalcCustomRectUV(atlas->GetCustomRectByIndex(0), &uv0, &uv1);
++        atlas->CalcCustomRectUV(atlas->GetCustomRectByIndex(2), &dark_uv0, &dark_uv1);
++        // Even tiles avoid a tiny final tile that cannot contain the outer corner.
++        const float step = std::max(64.f, radius * 2.f);
++        const int nx = std::max(1, int(std::floor(size.x / step)));
++        const int ny = std::max(1, int(std::floor(size.y / step)));
++        for (int y = 0; y < ny; ++y) {
++            for (int x = 0; x < nx; ++x) {
++                ImDrawFlags flags = ImDrawFlags_RoundCornersNone;
++                if (x == 0 && y == 0) flags |= ImDrawFlags_RoundCornersTopLeft;
++                if (x == nx-1 && y == 0) flags |= ImDrawFlags_RoundCornersTopRight;
++                if (x == 0 && y == ny-1) flags |= ImDrawFlags_RoundCornersBottomLeft;
++                if (x == nx-1 && y == ny-1) flags |= ImDrawFlags_RoundCornersBottomRight;
++                if (flags != ImDrawFlags_RoundCornersNone) flags &= ~ImDrawFlags_RoundCornersNone;
++                ImVec2 a(pos.x + size.x * x/nx, pos.y + size.y * y/ny);
++                ImVec2 b(pos.x + size.x * (x+1)/nx, pos.y + size.y * (y+1)/ny);
++                draw->AddImageRounded(atlas->TexID, a, b, uv0, uv1,
++                    IM_COL32(255,255,255, int(std::round(255.f * noise * opacity))), radius, flags);
++                draw->AddImageRounded(atlas->TexID, a, b, dark_uv0, dark_uv1,
++                    IM_COL32(0,0,0, int(std::round(255.f * noise * opacity))), radius, flags);
++            }
++        }
++    }
++    draw->PopClipRect();
++}
++
++// The border is drawn independently of background opacity and inset so that
++// thick strokes remain inside the HUD bounds instead of being clipped.
++inline void vela_border_draw(float thickness, float opacity, unsigned rgb, float rounding)
++{
++    opacity = vela_background_clamp(opacity);
++    if (!std::isfinite(thickness) || thickness <= 0.f || opacity <= 0.f)
++        return;
++    const ImVec2 pos = ImGui::GetWindowPos(), size = ImGui::GetWindowSize();
++    thickness = std::min(std::clamp(thickness, 0.f, 8.f), std::min(size.x, size.y) * .5f);
++    const float inset = thickness * .5f + .5f;
++    const float radius = std::max(0.f, std::min(rounding, std::min(size.x, size.y) * .5f) - inset);
++    const ImU32 color = IM_COL32((rgb >> 16) & 255, (rgb >> 8) & 255, rgb & 255,
++                                int(std::round(opacity * 255.f)));
++    auto* draw = ImGui::GetWindowDrawList();
++    draw->PushClipRect(pos, ImVec2(pos.x + size.x, pos.y + size.y), false);
++    const auto old_flags = draw->Flags;
++    draw->Flags |= ImDrawListFlags_AntiAliasedLines;
++    draw->AddRect(ImVec2(pos.x + inset, pos.y + inset),
++                  ImVec2(pos.x + size.x - inset, pos.y + size.y - inset),
++                  color, radius, 0, thickness);
++    draw->Flags = old_flags;
++    draw->PopClipRect();
++}
++
++// Nine-slice a baked shadow on the background draw list. Its clip is the whole
++// viewport, not the HUD's inner clip, so the soft edges can extend past the panel.
++inline void vela_shadow_draw(float opacity, unsigned rgb, float rounding, float offset_x, float offset_y)
++{
++    opacity = vela_background_clamp(opacity);
++    if (opacity <= 0.f)
++        return;
++    auto* atlas = ImGui::GetIO().Fonts;
++    if (atlas->CustomRects.Size < 3)
++        return;
++    rounding = std::isfinite(rounding) ? std::clamp(rounding, 0.f, 100.f) : 0.f;
++    offset_x = std::isfinite(offset_x) ? std::clamp(offset_x, -40.f, 40.f) : 0.f;
++    offset_y = std::isfinite(offset_y) ? std::clamp(offset_y, -40.f, 40.f) : 4.f;
++    const ImVec2 pos = ImGui::GetWindowPos(), size = ImGui::GetWindowSize();
++    const float edge = 96.f + rounding + std::max(std::abs(offset_x), std::abs(offset_y)) + 2.f;
++    const float ex = std::min(edge, (size.x + 192.f) * .5f);
++    const float ey = std::min(edge, (size.y + 192.f) * .5f);
++    const float xs[] = {pos.x - 96.f, pos.x - 96.f + ex, pos.x + size.x + 96.f - ex, pos.x + size.x + 96.f};
++    const float ys[] = {pos.y - 96.f, pos.y - 96.f + ey, pos.y + size.y + 96.f - ey, pos.y + size.y + 96.f};
++    // Corners are copied 1:1. When the panel is too small for a full corner
++    // (a capsule pill), both slices shrink together; sampling a full corner into
++    // a smaller one would squeeze the knocked-out interior off the panel.
++    const float source_x[] = {0.f, ex / 512.f, 1.f - ex / 512.f, 1.f};
++    const float source_y[] = {0.f, ey / 512.f, 1.f - ey / 512.f, 1.f};
++    ImVec2 uv0, uv1;
++    atlas->CalcCustomRectUV(atlas->GetCustomRectByIndex(1), &uv0, &uv1);
++    const ImU32 color = IM_COL32((rgb >> 16) & 255, (rgb >> 8) & 255, rgb & 255, int(std::round(opacity * 255.f)));
++    auto* draw = ImGui::GetBackgroundDrawList();
++    for (int y = 0; y < 3; ++y) {
++        for (int x = 0; x < 3; ++x) {
++            if (xs[x+1] <= xs[x] || ys[y+1] <= ys[y])
++                continue;
++            draw->AddImage(atlas->TexID, ImVec2(xs[x], ys[y]), ImVec2(xs[x+1], ys[y+1]),
++                ImVec2(uv0.x + (uv1.x-uv0.x)*source_x[x], uv0.y + (uv1.y-uv0.y)*source_y[y]),
++                ImVec2(uv0.x + (uv1.x-uv0.x)*source_x[x+1], uv0.y + (uv1.y-uv0.y)*source_y[y+1]), color);
++        }
++    }
++}
+diff --git a/src/vela_blur.frag b/src/vela_blur.frag
+new file mode 100644
+index 0000000..3089d1b
+--- /dev/null
++++ b/src/vela_blur.frag
+@@ -0,0 +1,41 @@
++#version 450 core
++layout(location = 0) in vec2 UV;
++layout(location = 0) out vec4 fColor;
++layout(set=0, binding=0) uniform sampler2D sTexture;
++layout(push_constant) uniform BlurConstants {
++    // step: direction of a Gaussian pass in texels, zero for the reduction.
++    // region.xy: UV scale of the reduction.
++    layout(offset=16) vec2 step; float sigma; float linear; vec4 region;
++} pc;
++// Linear surfaces hold light: averaged directly, a highlight would flood the
++// panel. Average as seen instead, keeping out-of-gamut signs and dropping NaN.
++vec3 velaEncode(vec3 c) {
++    c=mix(c,vec3(0),isnan(c)); c=clamp(c,vec3(-125),vec3(125)); // 10000 nits
++    return sign(c)*pow(abs(c),vec3(1./2.2));
++}
++vec3 velaReduce(vec2 uv) {
++    if (pc.linear < .5) return texture(sTexture,uv).rgb; // centre of 2x2 texels
++    // The sampler would mix neighbours as linear light; encode each one first.
++    ivec2 last=textureSize(sTexture,0)-1, a=ivec2(round(uv*vec2(last+1)))-1;
++    vec3 sum=vec3(0);
++    for (int i=0;i<4;++i)
++        sum+=velaEncode(texelFetch(sTexture,clamp(a+ivec2(i&1,i>>1),ivec2(0),last),0).rgb);
++    return sum*.25;
++}
++// Two Gaussian samples per bilinear fetch.
++vec3 velaGauss(vec2 uv) {
++    vec2 texel=pc.step/vec2(textureSize(sTexture,0));
++    vec3 sum=texture(sTexture,uv).rgb; float total=1.;
++    int reach=int(ceil(3.*pc.sigma));
++    for (int i=1;i<=reach;i+=2) {
++        float x=float(i), k=-.5/(pc.sigma*pc.sigma);
++        float a=exp(k*x*x), b=exp(k*(x+1.)*(x+1.)), w=a+b;
++        vec2 at=texel*(x+b/w);
++        sum+=(texture(sTexture,uv+at).rgb+texture(sTexture,uv-at).rgb)*w; total+=2.*w;
++    }
++    return sum/total;
++}
++void main()
++{
++    fColor=vec4(pc.step==vec2(0) ? velaReduce(UV*pc.region.xy) : velaGauss(UV),1);
++}
+diff --git a/src/vela_blur.h b/src/vela_blur.h
+new file mode 100644
+index 0000000..d1acba1
+--- /dev/null
++++ b/src/vela_blur.h
+@@ -0,0 +1,71 @@
++#pragma once
++#include <algorithm>
++#include <cmath>
++#include <cstdint>
++#include "imgui.h"
++
++// Private texture tag; backends replace it with a GPU snapshot of this frame.
++inline ImTextureID vela_blur_texture() { return reinterpret_cast<ImTextureID>(uintptr_t(0x56424c55)); }
++struct VelaBlurRequest { bool active=false; ImVec2 pos{}, size{}; float radius=0; };
++inline thread_local VelaBlurRequest vela_blur_request;
++inline thread_local bool vela_blur_available = false;
++struct VelaBlurRegion {
++    int x=0, y=0, width=0, height=0, texture_width=0, texture_height=0;
++    float smoothness=0;       // 0: bilinear enlargement, 1: B-spline
++    float sigma=0;            // Gaussian deviation in reduced texels
++    float origin[2]={}, scale[2]={}; // panel UV to reduced texture, top-down
++};
++// Sampled at whole texels, a narrow Gaussian blurs far less than its deviation
++// says. Return the deviation whose sampled weights have the wanted variance.
++inline float vela_blur_sigma(float variance)
++{
++    if (variance<.001f) return .1f;
++    float low=.1f, high=std::sqrt(variance)+1.f;
++    for (int step=0;step<16;++step) {
++        const float sigma=(low+high)*.5f;
++        float total=1, spread=0;
++        for (int i=1,reach=(int(std::ceil(3.f*sigma))+1)&~1;i<=reach;++i) { // as in the shaders
++            const float weight=2.f*std::exp(-.5f*i*i/(sigma*sigma));
++            total+=weight; spread+=weight*i*i;
++        }
++        (spread<variance*total ? low : high)=sigma;
++    }
++    return (low+high)*.5f;
++}
++// The region lies on a fixed 4 px screen grid, so a moving or resizing panel
++// never changes which pixels share a reduced texel (that would shimmer).
++inline VelaBlurRegion vela_blur_region(int width, int height, float sx=1.f, float sy=1.f)
++{
++    VelaBlurRegion r;
++    if (!vela_blur_request.active || width<=0 || height<=0) return r;
++    const auto& q=vela_blur_request;
++    const float radius=q.radius*std::max(sx,sy);
++    const int margin=int(std::ceil(radius))+12;
++    auto axis=[margin](float pos, float size, int limit, int& start, int& extent, int& reduced, float& origin, float& scale) {
++        start=std::clamp(int(std::floor(pos))-margin,0,limit)&~3;
++        const int end=std::min((std::clamp(int(std::ceil(pos+size))+margin,0,limit)+3)&~3,limit);
++        extent=(end-start)&~1; // the first halving must be exact
++        reduced=(extent+3)/4;
++        if (reduced<=0) return;
++        origin=(pos-start)/(4.f*reduced);
++        scale=size/(4.f*reduced);
++    };
++    axis(q.pos.x*sx,q.size.x*sx,width,r.x,r.width,r.texture_width,r.origin[0],r.scale[0]);
++    axis(q.pos.y*sy,q.size.y*sy,height,r.y,r.height,r.texture_height,r.origin[1],r.scale[1]);
++    // The deviation has always been radius/sqrt(8). Averaging 4x4 pixels and
++    // enlarging again already blur by a known variance (px^2); add only the rest.
++    const float variance=radius*radius/8.f, average=1.25f, bilinear=16.f/6.f, spline=16.f/3.f;
++    r.smoothness=std::clamp((variance-average-bilinear)/(spline-bilinear),0.f,1.f);
++    r.sigma=vela_blur_sigma((variance-average-spline)/16.f);
++    return r;
++}
++inline void vela_blur_draw(float radius, float rounding)
++{
++    if (!vela_blur_available || !std::isfinite(radius) || radius<=0) return;
++    auto& q=vela_blur_request;
++    q.active=true; q.pos=ImGui::GetWindowPos(); q.size=ImGui::GetWindowSize();
++    q.radius=std::clamp(radius,0.f,32.f);
++    ImGui::GetBackgroundDrawList()->AddImageRounded(vela_blur_texture(),q.pos,
++        ImVec2(q.pos.x+q.size.x,q.pos.y+q.size.y),ImVec2(0,0),ImVec2(1,1),
++        IM_COL32_WHITE,std::clamp(rounding,0.f,std::min(q.size.x,q.size.y)*.5f));
++}
+diff --git a/src/vela_blur.vert b/src/vela_blur.vert
+new file mode 100644
+index 0000000..26eb0d8
+--- /dev/null
++++ b/src/vela_blur.vert
+@@ -0,0 +1,8 @@
++#version 450 core
++// One triangle covering the target; no vertex buffer.
++layout(location = 0) out vec2 UV;
++void main()
++{
++    UV = vec2(gl_VertexIndex & 1, gl_VertexIndex >> 1) * 2.;
++    gl_Position = vec4(UV * 2. - 1., 0, 1);
++}
+diff --git a/src/vela_blur_vk.h b/src/vela_blur_vk.h
+new file mode 100644
+index 0000000..fa0f1b2
+--- /dev/null
++++ b/src/vela_blur_vk.h
+@@ -0,0 +1,221 @@
++#pragma once
++// Included after MangoHud's image-allocation helpers. Each in-flight overlay draw
++// owns its images; reuse is protected by the existing per-draw fence.
++//
++// frame -> half (blit) -> [1] (reduce) -> [2] (horizontal) -> [1] (vertical) -> HUD
++static const uint32_t vela_blur_vert_spv[] = {
++#include "vela_blur.vert.spv.h"
++};
++static const uint32_t vela_blur_frag_spv[] = {
++#include "vela_blur.frag.spv.h"
++};
++// Whether shaders read this surface as linear light. sRGB formats are decoded by
++// the sampler and encoded again by the attachment.
++static float vela_vk_linear(const swapchain_data* data)
++{
++    return data->color_space==VK_COLOR_SPACE_EXTENDED_SRGB_LINEAR_EXT
++        || data->format==VK_FORMAT_B8G8R8A8_SRGB || data->format==VK_FORMAT_R8G8B8A8_SRGB ? 1.f : 0.f;
++}
++// Encoded values only. Both formats must be renderable and filterable in Vulkan.
++static VkFormat vela_vk_blur_format(const swapchain_data* data)
++{
++    return data->format==VK_FORMAT_R16G16B16A16_SFLOAT ? data->format : VK_FORMAT_A2B10G10R10_UNORM_PACK32;
++}
++static void vela_vk_destroy_capture(device_data* device, overlay_draw* draw)
++{
++    for (auto& b : draw->blur) {
++        if (b.framebuffer) device->vtable.DestroyFramebuffer(device->device, b.framebuffer, nullptr);
++        if (b.view) device->vtable.DestroyImageView(device->device, b.view, nullptr);
++        if (b.image) device->vtable.DestroyImage(device->device, b.image, nullptr);
++        if (b.memory) device->vtable.FreeMemory(device->device, b.memory, nullptr);
++        b.framebuffer=VK_NULL_HANDLE; b.view=VK_NULL_HANDLE; b.image=VK_NULL_HANDLE; b.memory=VK_NULL_HANDLE;
++    }
++    draw->blur_width=draw->blur_height=0;
++}
++static void vela_vk_destroy_pipeline(swapchain_data* data)
++{
++    auto& api=data->device->vtable;
++    if (data->blur_pipeline) api.DestroyPipeline(data->device->device,data->blur_pipeline,nullptr);
++    if (data->blur_pass) api.DestroyRenderPass(data->device->device,data->blur_pass,nullptr);
++    data->blur_pipeline=VK_NULL_HANDLE; data->blur_pass=VK_NULL_HANDLE;
++}
++// Created on first use, so HUDs without blur pay nothing.
++static bool vela_vk_prepare_pipeline(swapchain_data* data)
++{
++    if (data->blur_pipeline) return true;
++    auto& api=data->device->vtable;
++    const VkDevice device=data->device->device;
++    VkAttachmentDescription attachment{};
++    attachment.format=vela_vk_blur_format(data);
++    attachment.samples=VK_SAMPLE_COUNT_1_BIT;
++    attachment.loadOp=attachment.stencilLoadOp=VK_ATTACHMENT_LOAD_OP_DONT_CARE;
++    attachment.storeOp=VK_ATTACHMENT_STORE_OP_STORE;
++    attachment.stencilStoreOp=VK_ATTACHMENT_STORE_OP_DONT_CARE;
++    attachment.initialLayout=VK_IMAGE_LAYOUT_UNDEFINED;
++    attachment.finalLayout=VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
++    const VkAttachmentReference reference{0,VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL};
++    VkSubpassDescription subpass{};
++    subpass.pipelineBindPoint=VK_PIPELINE_BIND_POINT_GRAPHICS;
++    subpass.colorAttachmentCount=1;
++    subpass.pColorAttachments=&reference;
++    // The target was sampled by an earlier pass; the next pass samples the result.
++    VkSubpassDependency dependencies[2]{};
++    dependencies[0].srcSubpass=VK_SUBPASS_EXTERNAL;
++    dependencies[0].srcStageMask=VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT|VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
++    dependencies[0].srcAccessMask=VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
++    dependencies[0].dstStageMask=VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
++    dependencies[0].dstAccessMask=VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
++    dependencies[1].dstSubpass=VK_SUBPASS_EXTERNAL;
++    dependencies[1].srcStageMask=VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
++    dependencies[1].srcAccessMask=VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
++    dependencies[1].dstStageMask=VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
++    dependencies[1].dstAccessMask=VK_ACCESS_SHADER_READ_BIT;
++    VkRenderPassCreateInfo pass{VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO};
++    pass.attachmentCount=1; pass.pAttachments=&attachment;
++    pass.subpassCount=1; pass.pSubpasses=&subpass;
++    pass.dependencyCount=2; pass.pDependencies=dependencies;
++    if (api.CreateRenderPass(device,&pass,nullptr,&data->blur_pass)!=VK_SUCCESS) {
++        data->blur_pass=VK_NULL_HANDLE;
++        return false;
++    }
++
++    VkShaderModule modules[2]{};
++    VkShaderModuleCreateInfo code{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
++    code.codeSize=sizeof(vela_blur_vert_spv); code.pCode=vela_blur_vert_spv;
++    bool ok=api.CreateShaderModule(device,&code,nullptr,&modules[0])==VK_SUCCESS;
++    code.codeSize=sizeof(vela_blur_frag_spv); code.pCode=vela_blur_frag_spv;
++    ok=ok && api.CreateShaderModule(device,&code,nullptr,&modules[1])==VK_SUCCESS;
++    VkPipelineShaderStageCreateInfo stages[2]{};
++    for (int i=0;i<2;++i) {
++        stages[i].sType=VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
++        stages[i].stage=i ? VK_SHADER_STAGE_FRAGMENT_BIT : VK_SHADER_STAGE_VERTEX_BIT;
++        stages[i].module=modules[i];
++        stages[i].pName="main";
++    }
++    VkPipelineVertexInputStateCreateInfo vertex{VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
++    VkPipelineInputAssemblyStateCreateInfo assembly{VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO};
++    assembly.topology=VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
++    VkPipelineViewportStateCreateInfo viewport{VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO};
++    viewport.viewportCount=viewport.scissorCount=1;
++    VkPipelineRasterizationStateCreateInfo raster{VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO};
++    raster.cullMode=VK_CULL_MODE_NONE; raster.lineWidth=1;
++    VkPipelineMultisampleStateCreateInfo samples{VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO};
++    samples.rasterizationSamples=VK_SAMPLE_COUNT_1_BIT;
++    VkPipelineColorBlendAttachmentState write{};
++    write.colorWriteMask=VK_COLOR_COMPONENT_R_BIT|VK_COLOR_COMPONENT_G_BIT|VK_COLOR_COMPONENT_B_BIT|VK_COLOR_COMPONENT_A_BIT;
++    VkPipelineColorBlendStateCreateInfo blend{VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};
++    blend.attachmentCount=1; blend.pAttachments=&write;
++    const VkDynamicState states[2]={VK_DYNAMIC_STATE_VIEWPORT,VK_DYNAMIC_STATE_SCISSOR};
++    VkPipelineDynamicStateCreateInfo dynamic{VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO};
++    dynamic.dynamicStateCount=2; dynamic.pDynamicStates=states;
++    VkGraphicsPipelineCreateInfo info{VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};
++    info.stageCount=2; info.pStages=stages;
++    info.pVertexInputState=&vertex; info.pInputAssemblyState=&assembly;
++    info.pViewportState=&viewport; info.pRasterizationState=&raster;
++    info.pMultisampleState=&samples; info.pColorBlendState=&blend;
++    info.pDynamicState=&dynamic; info.layout=data->pipeline_layout; info.renderPass=data->blur_pass;
++    ok=ok && api.CreateGraphicsPipelines(device,VK_NULL_HANDLE,1,&info,nullptr,&data->blur_pipeline)==VK_SUCCESS;
++    for (auto module : modules) if (module) api.DestroyShaderModule(device,module,nullptr);
++    if (!ok) {
++        data->blur_pipeline=VK_NULL_HANDLE;
++        vela_vk_destroy_pipeline(data);
++    }
++    return ok;
++}
++static bool vela_vk_prepare_capture(swapchain_data* data, overlay_draw* draw, const VelaBlurRegion& roi)
++{
++    if (roi.width<=0 || roi.height<=0 || !data->blur_supported) return false;
++    if (draw->blur_width==unsigned(roi.width) && draw->blur_height==unsigned(roi.height))
++        return true;
++    if (!vela_vk_prepare_pipeline(data)) {
++        SPDLOG_ERROR("Vela blur pipeline could not be created; leaving the HUD unblurred");
++        data->blur_supported=false;
++        return false;
++    }
++    vela_vk_destroy_capture(data->device,draw);
++    for (int i=0;i<3;++i) {
++        auto& b=draw->blur[i];
++        const unsigned width=i ? roi.texture_width : roi.width/2, height=i ? roi.texture_height : roi.height/2;
++        const VkFormat format=i ? vela_vk_blur_format(data) : data->format;
++        const VkImageUsageFlags usage=i ? VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT : VK_IMAGE_USAGE_TRANSFER_DST_BIT;
++        if (!b.descriptor)
++            b.descriptor=create_image_with_desc(data,width,height,format,b.image,b.memory,b.view,usage);
++        else
++            create_image(data,b.descriptor,width,height,format,b.image,b.memory,b.view,usage);
++        if (!b.view) return false;
++        if (!i) continue;
++        VkFramebufferCreateInfo info{VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO};
++        info.renderPass=data->blur_pass;
++        info.attachmentCount=1; info.pAttachments=&b.view;
++        info.width=width; info.height=height; info.layers=1;
++        if (data->device->vtable.CreateFramebuffer(data->device->device,&info,nullptr,&b.framebuffer)!=VK_SUCCESS) {
++            b.framebuffer=VK_NULL_HANDLE;
++            return false;
++        }
++    }
++    draw->blur_width=roi.width; draw->blur_height=roi.height;
++    return true;
++}
++static void vela_vk_record_capture(swapchain_data* data, overlay_draw* draw, unsigned index, const VelaBlurRegion& roi)
++{
++    auto& api=data->device->vtable;
++    VkImageMemoryBarrier destination{};
++    destination.sType=VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
++    destination.dstAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT;
++    destination.oldLayout=VK_IMAGE_LAYOUT_UNDEFINED;
++    destination.newLayout=VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
++    destination.srcQueueFamilyIndex=destination.dstQueueFamilyIndex=VK_QUEUE_FAMILY_IGNORED;
++    destination.image=draw->blur[0].image;
++    destination.subresourceRange={VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,1};
++    api.CmdPipelineBarrier(draw->command_buffer,VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,VK_PIPELINE_STAGE_TRANSFER_BIT,
++        0,0,nullptr,0,nullptr,1,&destination);
++    // Exactly half size, so the linear filter averages every 2x2 pixels. A larger
++    // step would skip pixels, and small details would flicker in motion.
++    VkImageBlit region{};
++    region.srcSubresource={VK_IMAGE_ASPECT_COLOR_BIT,0,0,1};
++    region.dstSubresource=region.srcSubresource;
++    region.srcOffsets[0]={roi.x,roi.y,0};
++    region.srcOffsets[1]={roi.x+roi.width,roi.y+roi.height,1};
++    region.dstOffsets[1]={roi.width/2,roi.height/2,1};
++    api.CmdBlitImage(draw->command_buffer,data->images[index],VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
++        draw->blur[0].image,VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,1,&region,VK_FILTER_LINEAR);
++    VkImageMemoryBarrier barriers[2]={destination,destination};
++    barriers[0].srcAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT;
++    barriers[0].dstAccessMask=VK_ACCESS_SHADER_READ_BIT;
++    barriers[0].oldLayout=VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
++    barriers[0].newLayout=VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
++    barriers[1].image=data->images[index];
++    barriers[1].srcAccessMask=VK_ACCESS_TRANSFER_READ_BIT;
++    barriers[1].dstAccessMask=VK_ACCESS_COLOR_ATTACHMENT_READ_BIT|VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
++    barriers[1].oldLayout=VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
++    barriers[1].newLayout=VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
++    api.CmdPipelineBarrier(draw->command_buffer,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_ALL_GRAPHICS_BIT,
++        0,0,nullptr,0,nullptr,2,barriers);
++}
++// Leaves the blurred, still encoded scene in blur[1].
++static void vela_vk_record_blur(swapchain_data* data, overlay_draw* draw, const VelaBlurRegion& roi)
++{
++    auto& api=data->device->vtable;
++    const VkCommandBuffer command=draw->command_buffer;
++    const VkExtent2D extent{unsigned(roi.texture_width),unsigned(roi.texture_height)};
++    const VkViewport viewport{0,0,float(extent.width),float(extent.height),0,1};
++    const VkRect2D area{{0,0},extent};
++    api.CmdBindPipeline(command,VK_PIPELINE_BIND_POINT_GRAPHICS,data->blur_pipeline);
++    api.CmdSetViewport(command,0,1,&viewport);
++    api.CmdSetScissor(command,0,1,&area);
++    const struct { int source, target; float x, y; } passes[3]={{0,1,0,0},{1,2,1,0},{2,1,0,1}};
++    for (const auto& pass : passes) {
++        VkRenderPassBeginInfo begin{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
++        begin.renderPass=data->blur_pass;
++        begin.framebuffer=draw->blur[pass.target].framebuffer;
++        begin.renderArea=area;
++        const float constants[8]={pass.x,pass.y,roi.sigma,vela_vk_linear(data),
++            4.f*roi.texture_width/roi.width,4.f*roi.texture_height/roi.height,0,0};
++        api.CmdBeginRenderPass(command,&begin,VK_SUBPASS_CONTENTS_INLINE);
++        api.CmdBindDescriptorSets(command,VK_PIPELINE_BIND_POINT_GRAPHICS,data->pipeline_layout,
++            0,1,&draw->blur[pass.source].descriptor,0,nullptr);
++        api.CmdPushConstants(command,data->pipeline_layout,VK_SHADER_STAGE_FRAGMENT_BIT,16,sizeof(constants),constants);
++        api.CmdDraw(command,3,1,0,0);
++        api.CmdEndRenderPass(command);
++    }
++}
+diff --git a/src/vela_capsule.h b/src/vela_capsule.h
+new file mode 100644
+index 0000000..590a6dc
+--- /dev/null
++++ b/src/vela_capsule.h
+@@ -0,0 +1,709 @@
++#pragma once
++// Vela Capsule HUD (vela_capsule=1): a compact pill at the top centre of the
++// screen that springs open into a detail panel on the vela_capsule_toggle
++// hotkey, or permanently with vela_capsule_pinned=1. It never opens by itself:
++// a stutter only turns the status dot red. It replaces the MangoHud table while enabled. The
++// Vela effects (shadow, backdrop blur, noise, border, padding) and MangoHud
++// colours, fonts, text outline and opacity apply to the capsule shape.
++//
++// Included only by overlay.cpp. All state lives on the render thread.
++
++#include <algorithm>
++#include <cfloat>
++#include <chrono>
++#include <iterator>
++#include <map>
++#include <mutex>
++#include <cmath>
++#include <cstdio>
++#include <string>
++#include <vector>
++#include "imgui.h"
++#include "overlay.h"
++#include "overlay_params.h"
++#include "hud_elements.h"
++#include "cpu.h"
++#include "gpu.h"
++#include "memory.h"
++#include "vela_background.h"
++#include "vela_blur.h"
++#include "vela_capsule_shape.h"
++
++// Slightly under-damped spring: the capsule overshoots a few percent and
++// settles, instead of easing linearly. Sub-steps keep it stable at low FPS.
++struct VelaSpring {
++    float value = 0.f, velocity = 0.f;
++    bool ready = false;
++    void step(float target, float dt, bool snap = false)
++    {
++        if (snap || !ready || !std::isfinite(value)) {
++            value = target;
++            velocity = 0.f;
++            ready = true;
++            return;
++        }
++        dt = std::clamp(dt, 0.f, .1f);
++        while (dt > 0.f) {
++            const float h = std::min(dt, 1.f / 240.f);
++            const float acceleration = 170.f * (target - value) - 19.f * velocity;
++            velocity += acceleration * h;
++            value += velocity * h;
++            dt -= h;
++        }
++    }
++};
++
++// Integer digits a number field reserves: grows at once when a value needs
++// more, shrinks only after 3 s of fitting in fewer, so the pill never
++// flickers at 99/100 FPS.
++struct VelaCapsuleDigits {
++    int digits = 0;
++    double fits_since = -1.;
++    int update(int needed, int minimum, double now) {
++        needed = std::max(needed, minimum);
++        if (needed >= digits) {
++            digits = needed;
++            fits_since = -1.;
++        } else if (fits_since < 0.) {
++            fits_since = now;
++        } else if (now - fits_since > 3.) {
++            digits = needed;
++            fits_since = -1.;
++        }
++        return digits;
++    }
++};
++
++struct VelaCapsuleState {
++    VelaSpring width, height;
++    std::vector<float> frames; // recent frame times in ms, oldest first
++    uint64_t seen_frames = 0;
++    double spike_at = -1e9, last_now = 0.;
++    float spike_ms = 0.f;
++    // Status dot: a held decision plus a timed cross-fade between states.
++    int dot_state = -1;
++    float dot_from[3] = {0.f, 0.f, 0.f}; // HSV at the start of the fade
++    double dot_since = 0., rough_since = 0., calm_since = 0.;
++    bool uneven = false;
++    // Event badge: the dot grows to the left into a pill with a short message
++    // in the status colour, holds briefly and shrinks back. Kinds by priority:
++    // 0 high frame rate, 1 uneven pacing, 2 stutter.
++    VelaSpring badge; // 0 = plain dot, 1 = full badge
++    int badge_kind = -1;
++    std::string badge_text;
++    double badge_since = -1e9, badge_cooldown[3] = {0., 0., 0.};
++    double high_since = 0., low_since = 0., last_spike_seen = -1e9;
++    bool high_fps = false, was_uneven = false;
++    double used = 0.; // last lookup; read and written only under the map mutex
++    VelaCapsuleDigits fps_digits, ms_digits; // reserved number fields
++    VelaCapsuleDigits ms_shown; // digits in use, held briefly so the separator stays calm
++    float separator_x = -1e9f; // eased offset of the dot between FPS and frame time
++    // Preview demo (vela_capsule_demo): the last value seen and the demo kind
++    // whose colour the dot shows until demo_until.
++    bool demo_ready = false;
++    unsigned demo_seen = 0;
++    int demo_kind = 0;
++    double demo_until = 0.;
++};
++
++// How long a badge stays open, and the frame-rate band for "High framerate".
++constexpr double vela_badge_hold = 2.6;
++constexpr float vela_badge_high_fps = 120.f, vela_badge_high_fps_exit = 100.f;
++
++// Soft glow around a (rounded) rectangle: stacked translucent layers growing
++// outwards, so the light is densest at the edge and fades over `spread`.
++inline void vela_capsule_glow(ImDrawList* draw, ImVec2 p0, ImVec2 p1, float rounding,
++                              ImVec4 colour, float spread, float strength)
++{
++    constexpr int layers = 7;
++    if (spread <= 0.f || strength <= 0.f)
++        return;
++    colour.w *= strength / layers;
++    const ImU32 c = ImGui::ColorConvertFloat4ToU32(colour);
++    for (int i = layers; i >= 1; --i) {
++        const float e = spread * i / layers;
++        draw->AddRectFilled(ImVec2(p0.x - e, p0.y - e), ImVec2(p1.x + e, p1.y + e), c, rounding + e);
++    }
++}
++
++// Seconds on a monotonic clock shared by every context; ImGui::GetTime() is
++// per context and only advances while that context renders.
++inline double vela_capsule_now()
++{
++    using namespace std::chrono;
++    return duration<double>(steady_clock::now().time_since_epoch()).count();
++}
++
++// One state per swapchain: an application can present through several
++// contexts, and each has its own frame ring. Swapchains are recreated (resize,
++// fullscreen) without a hook here, so states unused for 30 s are dropped when
++// another is added, and a state found stale is restarted: a new swapchain at a
++// reused address must not inherit old frames. The mutex covers the map only;
++// a state is used by the thread presenting its own swapchain. std::map keeps
++// references valid while other entries are inserted or erased.
++inline VelaCapsuleState& vela_capsule_state(const swapchain_stats& data, double now)
++{
++    static std::mutex lock;
++    static std::map<const swapchain_stats*, VelaCapsuleState> states;
++    constexpr double stale = 30.;
++    std::lock_guard<std::mutex> guard(lock);
++    auto found = states.find(&data);
++    if (found != states.end()) {
++        if (now - found->second.used > stale)
++            found->second = VelaCapsuleState{};
++        found->second.used = now;
++        return found->second;
++    }
++    for (auto it = states.begin(); it != states.end();)
++        it = now - it->second.used > stale ? states.erase(it) : std::next(it);
++    auto& state = states[&data];
++    state.used = now;
++    return state;
++}
++
++inline float vela_capsule_median(std::vector<float> values)
++{
++    if (values.empty())
++        return 0.f;
++    auto middle = values.begin() + values.size() / 2;
++    std::nth_element(values.begin(), middle, values.end());
++    return *middle;
++}
++
++// A frame is a stutter when it takes at least twice the recent median and at
++// least 8 ms longer. Pauses over one second (loading, alt-tab) are ignored.
++inline bool vela_capsule_is_spike(float ms, float median)
++{
++    return median > 0.f && ms > std::max(2.f * median, median + 8.f);
++}
++
++// Pull frames recorded since the previous call from the swapchain ring buffer
++// and remember the latest stutter.
++inline void vela_capsule_ingest(VelaCapsuleState& s, const swapchain_stats& data, double now)
++{
++    constexpr size_t ring = sizeof(data.frames_stats) / sizeof(data.frames_stats[0]);
++    if (data.n_frames < s.seen_frames || data.n_frames - s.seen_frames > ring)
++        s.seen_frames = data.n_frames > ring ? data.n_frames - ring : 0;
++    for (; s.seen_frames < data.n_frames; ++s.seen_frames) {
++        const uint64_t ns = data.frames_stats[s.seen_frames % ring].stats[OVERLAY_PLOTS_frame_timing];
++        const float ms = ns / 1000000.f;
++        if (!(ms > 0.f) || ms > 1000.f)
++            continue;
++        if (s.frames.size() >= 30) {
++            const size_t start = s.frames.size() > 120 ? s.frames.size() - 120 : 0;
++            const float median = vela_capsule_median(std::vector<float>(s.frames.begin() + start, s.frames.end()));
++            if (vela_capsule_is_spike(ms, median)) {
++                s.spike_at = now;
++                s.spike_ms = ms;
++            }
++        }
++        s.frames.push_back(ms);
++        if (s.frames.size() > 200)
++            s.frames.erase(s.frames.begin(), s.frames.begin() + (s.frames.size() - 200));
++    }
++}
++
++inline ImU32 vela_capsule_fade(ImVec4 color, float alpha)
++{
++    color.w *= std::clamp(alpha, 0.f, 1.f);
++    // Like the standard HUD's TextColored: HUD colours (and vela_color)
++    // already carry the text opacity `alpha`, so the style alpha is not applied.
++    return ImGui::ColorConvertFloat4ToU32(color);
++}
++
++// Text at a pixel-snapped position, with the configured MangoHud outline.
++inline float vela_capsule_text(ImDrawList* draw, ImFont* font, float size, ImVec2 pos, ImVec4 color,
++                               const char* text, const overlay_params& p, float alpha = 1.f)
++{
++    pos = ImVec2(std::round(pos.x), std::round(pos.y));
++    const float outline = p.text_outline_thickness;
++    if (p.enabled[OVERLAY_PARAM_ENABLED_text_outline] && outline > 0.f) {
++        const ImU32 shade = vela_capsule_fade(HUDElements.colors.text_outline, alpha * color.w);
++        draw->AddText(font, size, ImVec2(pos.x - outline, pos.y), shade, text);
++        draw->AddText(font, size, ImVec2(pos.x + outline, pos.y), shade, text);
++        draw->AddText(font, size, ImVec2(pos.x, pos.y - outline), shade, text);
++        draw->AddText(font, size, ImVec2(pos.x, pos.y + outline), shade, text);
++    }
++    draw->AddText(font, size, pos, vela_capsule_fade(color, alpha), text);
++    return font->CalcTextSizeA(size, FLT_MAX, 0.f, text).x;
++}
++
++struct VelaCapsulePiece {
++    std::string text;
++    bool unit;   // drawn with MangoHud's small font, like standard HUD units
++    ImVec4 color;
++    float field = 0.f; // fixed width for a number, right-aligned in it; 0 = text width
++    bool separator = false; // centred between its neighbours' visible edges
++    float held = 0.f;  // width of digits just dropped, so the separator waits
++};
++
++
++inline void vela_capsule_window(swapchain_stats& data, const overlay_params& p, ImVec2& window_size, bool& gui_open)
++{
++    const double now = vela_capsule_now();
++    auto& s = vela_capsule_state(data, now);
++    ImGuiIO& io = ImGui::GetIO();
++    const bool pinned = p.vela_capsule_pinned != 0;
++    vela_capsule_ingest(s, data, now);
++    const bool expanded = pinned || vela_capsule_key_open.load();
++    // vela_capsule_animations=0: every spring and fade jumps to its target.
++    const bool snap = p.vela_capsule_animations == 0;
++    // Animation step from the monotonic clock: MangoHud leaves io.DeltaTime at
++    // ImGui's 1/60 s default, which would run motion faster at high frame rates.
++    const float dt = s.last_now > 0. ? std::clamp(float(now - s.last_now), 0.f, .1f) : 0.f;
++    s.last_now = now;
++
++    ImFont* font = ImGui::GetFont();
++    const float size = ImGui::GetFontSize();
++    ImFont* small = data.font_small ? data.font_small : font;
++    const float small_size = small->FontSize * io.FontGlobalScale;
++    const float line = size;
++    const float pad = vela_capsule_padding(p);
++    const float radius = vela_capsule_radius(p);
++    const float half_height = vela_capsule_half_height(p);
++    // Round ends need more side room than square ones.
++    const float pad_x = std::max(pad, radius * .75f);
++
++    const ImVec4 text = HUDElements.colors.text;
++    ImVec4 dim = text;
++    dim.w *= .62f;
++    const ImVec4 red = HUDElements.vela_color(1.f, .271f, .227f, 1.f);
++
++    // Status: red shortly after a stutter, yellow while frame pacing is uneven.
++    std::vector<float> recent(s.frames.end() - std::min<size_t>(s.frames.size(), 60), s.frames.end());
++    float mean = 0.f, spread = 0.f;
++    for (float ms : recent) mean += ms;
++    if (!recent.empty()) mean /= recent.size();
++    for (float ms : recent) spread += (ms - mean) * (ms - mean);
++    if (recent.size() > 1) spread = std::sqrt(spread / recent.size());
++    // Uneven pacing must be visible (over 20% of the mean and over 1 ms) for
++    // 0.5 s to turn the dot yellow, and calm (under 12% or 0.7 ms) for 1.5 s to
++    // clear it. Without this hysteresis sub-millisecond jitter at high frame
++    // rates flipped the state several times a second and the dot flickered.
++    const bool rough = mean > 0.f && spread > std::max(.20f * mean, 1.f);
++    const bool calm = !(mean > 0.f && spread > std::max(.12f * mean, .7f));
++    s.rough_since = rough ? (s.rough_since > 0. ? s.rough_since : now) : 0.;
++    s.calm_since = calm ? (s.calm_since > 0. ? s.calm_since : now) : 0.;
++    if (s.rough_since > 0. && now - s.rough_since >= .5)
++        s.uneven = true;
++    if (s.calm_since > 0. && now - s.calm_since >= 1.5)
++        s.uneven = false;
++    int state = now - s.spike_at < 1.5 ? 2 : (s.uneven ? 1 : 0);
++
++    // Vela's preview writes an increasing vela_capsule_demo to show each event
++    // badge in turn (1 high frame rate, 2 uneven pacing, 3 stutter, ...). Only
++    // a change after the first frame triggers it, so a stored value never
++    // replays on start; the value is never saved to a user configuration.
++    if (!s.demo_ready) {
++        s.demo_ready = true;
++        s.demo_seen = p.vela_capsule_demo;
++    } else if (p.vela_capsule_demo != s.demo_seen) {
++        s.demo_seen = p.vela_capsule_demo;
++        if (p.vela_capsule_demo > 0) {
++            static const char* const labels[3] = {"High framerate", "Uneven pacing", "Stutter 48 ms"};
++            s.demo_kind = int((p.vela_capsule_demo - 1) % 3);
++            s.demo_until = now + vela_badge_hold;
++            s.badge_kind = s.demo_kind;
++            s.badge_text = labels[s.demo_kind];
++            s.badge_since = now;
++        }
++    }
++    // The dot (and so the badge) takes the demo event's colour meanwhile.
++    if (now < s.demo_until)
++        state = s.demo_kind;
++
++    // Cross-fade 0.45 s with smoothstep, through hue rather than RGB, so red to
++    // green passes orange and yellow instead of a muddy brown. Colours are
++    // mixed in sRGB and only then converted for the surface (HDR-aware).
++    static const float palette[3][3] = {{.188f, .82f, .345f}, {1.f, .839f, .039f}, {1.f, .271f, .227f}};
++    float hsv[3][3];
++    for (int i = 0; i < 3; ++i)
++        ImGui::ColorConvertRGBtoHSV(palette[i][0], palette[i][1], palette[i][2], hsv[i][0], hsv[i][1], hsv[i][2]);
++    auto shown = [&](float out[3]) {
++        const int to = std::max(0, s.dot_state);
++        const float t = snap ? 1.f : std::clamp(float(now - s.dot_since) / .45f, 0.f, 1.f);
++        const float e = t * t * (3.f - 2.f * t);
++        float dh = hsv[to][0] - s.dot_from[0];
++        dh -= std::round(dh); // shortest way around the hue circle
++        out[0] = s.dot_from[0] + dh * e;
++        out[0] -= std::floor(out[0]);
++        out[1] = s.dot_from[1] + (hsv[to][1] - s.dot_from[1]) * e;
++        out[2] = s.dot_from[2] + (hsv[to][2] - s.dot_from[2]) * e;
++    };
++    if (s.dot_state < 0) {
++        std::copy(hsv[state], hsv[state] + 3, s.dot_from);
++        s.dot_state = state;
++        s.dot_since = now;
++    } else if (state != s.dot_state) {
++        shown(s.dot_from); // start from what is on screen, even mid-fade
++        s.dot_state = state;
++        s.dot_since = now;
++    }
++    float current[3], rgb[3];
++    shown(current);
++    ImGui::ColorConvertHSVtoRGB(current[0], current[1], current[2], rgb[0], rgb[1], rgb[2]);
++    const ImVec4 status = HUDElements.vela_color(rgb[0], rgb[1], rgb[2], 1.f);
++
++    // Events that open the badge. A higher-priority event replaces an open
++    // badge; repeated stutter / pacing badges wait 15 s so they cannot nag.
++    char badge_buffer[48];
++    auto raise = [&](int kind, const char* label, double cooldown) {
++        // A preview demo badge is not replaced by real events.
++        if (!p.vela_capsule_events || now < s.badge_cooldown[kind] || now < s.demo_until)
++            return;
++        const bool open = s.badge_kind >= 0 && now - s.badge_since < vela_badge_hold;
++        if (open && kind < s.badge_kind)
++            return;
++        s.badge_kind = kind;
++        s.badge_text = label;
++        s.badge_since = now;
++        s.badge_cooldown[kind] = now + cooldown;
++    };
++    // High frame rate: announced once on entering the band (2 s at 120 FPS or
++    // more); it can return only after 3 s below 100 FPS.
++    if (data.fps >= vela_badge_high_fps) {
++        s.low_since = 0.;
++        s.high_since = s.high_since > 0. ? s.high_since : now;
++        if (!s.high_fps && now - s.high_since >= 2.) {
++            s.high_fps = true;
++            raise(0, "High framerate", 0.);
++        }
++    } else {
++        s.high_since = 0.;
++        if (data.fps < vela_badge_high_fps_exit) {
++            s.low_since = s.low_since > 0. ? s.low_since : now;
++            if (now - s.low_since >= 3.)
++                s.high_fps = false;
++        } else {
++            s.low_since = 0.;
++        }
++    }
++    if (s.uneven && !s.was_uneven)
++        raise(1, "Uneven pacing", 15.);
++    s.was_uneven = s.uneven;
++    if (s.spike_at > s.last_spike_seen) {
++        s.last_spike_seen = s.spike_at;
++        snprintf(badge_buffer, sizeof(badge_buffer), "Stutter %.0f ms", s.spike_ms);
++        raise(2, badge_buffer, 15.);
++    }
++    const bool badge_open = s.badge_kind >= 0 && now - s.badge_since < vela_badge_hold;
++    s.badge.step(badge_open ? 1.f : 0.f, dt, snap);
++    if (!badge_open && std::abs(s.badge.value) < .004f && std::abs(s.badge.velocity) < .05f)
++        s.badge_kind = -1;
++
++    // Compact row: status dot, then the Vela metrics that are enabled.
++    // Numbers get fixed fields sized by the widest digit, so the capsule keeps
++    // its width while values change (proportional digits, 99 -> 100 FPS).
++    std::vector<VelaCapsulePiece> pieces;
++    char buffer[64];
++    float digit_w = 0.f;
++    for (char digit = '0'; digit <= '9'; ++digit) {
++        const char glyph[2] = {digit, 0};
++        digit_w = std::max(digit_w, font->CalcTextSizeA(size, FLT_MAX, 0.f, glyph).x);
++    }
++    auto digits_of = [](double value) { return int(std::max(1., std::floor(std::log10(std::max(1., std::abs(value)))) + 1.)); };
++    auto separator = [&] { if (!pieces.empty()) pieces.push_back({" \xc2\xb7 ", false, dim, 0.f, true}); };
++    if (p.enabled[OVERLAY_PARAM_ENABLED_fps]) {
++        snprintf(buffer, sizeof(buffer), "%.0f", data.fps);
++        const int digits = s.fps_digits.update(digits_of(std::round(data.fps)), 3, now);
++        pieces.push_back({buffer, false, text, digits * digit_w});
++        pieces.push_back({" FPS", true, text});
++    }
++    if (p.enabled[OVERLAY_PARAM_ENABLED_frametime]) {
++        separator();
++        const double ms = data.fps > 0. ? 1000. / data.fps : 0.;
++        snprintf(buffer, sizeof(buffer), "%.1f", ms);
++        const int needed = digits_of(std::round(ms * 10.) / 10.);
++        const int digits = s.ms_digits.update(needed, 2, now);
++        const float held = (s.ms_shown.update(needed, 1, now) - needed) * digit_w;
++        const float point = font->CalcTextSizeA(size, FLT_MAX, 0.f, ".").x;
++        pieces.push_back({buffer, false, text, (digits + 1) * digit_w + point, false, held});
++        pieces.push_back({" ms", true, text});
++    }
++    auto gpu = gpus ? gpus->active_gpu() : nullptr;
++    // GPU and CPU live only in the expanded panel's rows; the pill keeps
++    // just the status dot, FPS and frame time.
++    // Status dot radius and its gap to the first metric.
++    const float dot = std::round(line * .28f);
++    // Wide enough that the dot (and its glow) reads as its own status mark,
++    // not as part of the FPS value next to it.
++    const float dot_gap = std::round(line * .95f);
++    float row_width = 2.f * dot + (pieces.empty() ? 0.f : dot_gap);
++    for (const auto& piece : pieces)
++        row_width += piece.field > 0.f ? std::round(piece.field)
++                     : (piece.unit ? small : font)->CalcTextSizeA(piece.unit ? small_size : size, FLT_MAX, 0.f, piece.text.c_str()).x;
++
++    // Badge geometry: width follows the spring (with its overshoot), height
++    // grows only up to the badge height; `extra` widens the capsule leftwards.
++    // Badge text uses the main font at 72% of the line (MangoHud's small font
++    // read too small), never smaller than the small font.
++    const float dot_d = 2.f * dot;
++    const float badge_size = std::max(small_size, std::round(line * .72f));
++    const float badge_full_h = std::round(std::max(dot_d, badge_size * 1.3f));
++    const float badge_text_w = s.badge_kind >= 0
++        ? font->CalcTextSizeA(badge_size, FLT_MAX, 0.f, s.badge_text.c_str()).x : 0.f;
++    const float badge_full_w = std::max(dot_d, std::round(badge_text_w + badge_size * 1.3f));
++    const float badge_t = s.badge_kind >= 0 ? std::max(0.f, s.badge.value) : 0.f;
++    const float badge_w = dot_d + (badge_full_w - dot_d) * badge_t;
++    const float badge_h = dot_d + (badge_full_h - dot_d) * std::min(badge_t, 1.f);
++    const float extra = std::round(badge_w - dot_d);
++
++    // Detail rows: the enabled hardware metrics.
++    struct Row { std::string label, middle, right; ImVec4 color; };
++    std::vector<Row> rows;
++    if (p.enabled[OVERLAY_PARAM_ENABLED_gpu_stats] && gpu) {
++        Row row{"GPU", "", "", HUDElements.colors.gpu};
++        snprintf(buffer, sizeof(buffer), "%d%%", gpu->metrics.load);
++        row.right = buffer;
++        if (p.enabled[OVERLAY_PARAM_ENABLED_gpu_temp] && gpu->metrics.temp > 0) {
++            row.middle = row.right;
++            snprintf(buffer, sizeof(buffer), "%d\xc2\xb0" "C", gpu->metrics.temp);
++            row.right = buffer;
++        }
++        rows.push_back(row);
++    }
++    if (p.enabled[OVERLAY_PARAM_ENABLED_cpu_stats]) {
++        const auto& cpu = cpuStats.GetCPUDataTotal();
++        Row row{"CPU", "", "", HUDElements.colors.cpu};
++        snprintf(buffer, sizeof(buffer), "%d%%", int(cpu.percent));
++        row.right = buffer;
++        if (p.enabled[OVERLAY_PARAM_ENABLED_cpu_temp] && cpu.temp > 0) {
++            row.middle = row.right;
++            snprintf(buffer, sizeof(buffer), "%d\xc2\xb0" "C", cpu.temp);
++            row.right = buffer;
++        }
++        rows.push_back(row);
++    }
++    if (p.enabled[OVERLAY_PARAM_ENABLED_ram]) {
++        snprintf(buffer, sizeof(buffer), "%.1f GiB", memused);
++        rows.push_back({"RAM", "", buffer, HUDElements.colors.ram});
++    }
++    if (p.enabled[OVERLAY_PARAM_ENABLED_vram] && gpu) {
++        const float used = gpu->metrics.sys_vram_used + (gpu->is_apu() ? gpu->metrics.gtt_used : 0.f);
++        snprintf(buffer, sizeof(buffer), "%.1f GiB", used);
++        rows.push_back({"VRAM", "", buffer, HUDElements.colors.vram});
++    }
++
++    // Information rows from Miscellaneous, in MangoHud's secondary font (the
++    // Additional text font and size) with the standard HUD's labels/colours.
++    ImFont* secondary = data.font_secondary ? data.font_secondary : font;
++    const float secondary_size = secondary->FontSize * io.FontGlobalScale;
++    std::vector<Row> info;
++    if (p.enabled[OVERLAY_PARAM_ENABLED_engine_version]) {
++        if (HUDElements.is_vulkan) {
++            const auto& v = data.version_vk;
++            if (data.engine == EngineTypes::DXVK || data.engine == EngineTypes::VKD3D)
++                snprintf(buffer, sizeof(buffer), "%s/%d.%d.%d", data.engineVersion.c_str(), v.major, v.minor, v.patch);
++            else
++                snprintf(buffer, sizeof(buffer), "%d.%d.%d", v.major, v.minor, v.patch);
++        } else {
++            snprintf(buffer, sizeof(buffer), "%d.%d%s", data.version_gl.major, data.version_gl.minor,
++                     data.version_gl.is_gles ? " ES" : "");
++        }
++        info.push_back({HUDElements.is_vulkan ? "VULKAN" : "OPENGL", "", buffer, HUDElements.colors.engine});
++    }
++    if (p.enabled[OVERLAY_PARAM_ENABLED_vulkan_driver] && !data.driverName.empty())
++        info.push_back({"DRIVER", "", data.driverName, HUDElements.colors.engine});
++    if (p.enabled[OVERLAY_PARAM_ENABLED_wine] && !wineVersion.empty())
++        info.push_back({"WINE", "", wineVersion, HUDElements.colors.wine});
++    if (p.enabled[OVERLAY_PARAM_ENABLED_gamemode])
++        info.push_back({"GAMEMODE", "", HUDElements.gamemode_bol ? "ON" : "OFF", HUDElements.colors.engine});
++    if (p.enabled[OVERLAY_PARAM_ENABLED_vkbasalt])
++        info.push_back({"VKBASALT", "", HUDElements.vkbasalt_bol ? "ON" : "OFF", HUDElements.colors.engine});
++    const float info_h = std::round(secondary_size * 1.3f);
++    float info_w = 0.f;
++    for (auto& row : info) {
++        // Newlines (wine output) would break the row.
++        row.right.erase(std::remove(row.right.begin(), row.right.end(), '\n'), row.right.end());
++        info_w = std::max(info_w, secondary->CalcTextSizeA(secondary_size, FLT_MAX, 0.f, (row.label + "    " + row.right).c_str()).x);
++    }
++
++    // Geometry: compact pill, and the detail panel it springs open into.
++    const float compact_h = 2.f * half_height;
++    const float compact_w = std::max(compact_h, std::round(row_width + 2.f * pad_x));
++    const bool caption = now - s.spike_at < 3.;
++    // The graph follows the Frame time graph option.
++    const bool graph = p.enabled[OVERLAY_PARAM_ENABLED_frame_timing];
++    const float graph_h = graph ? std::round(line * 2.2f) : 0.f;
++    const float row_h = std::round(line * 1.2f);
++    // Long driver / Wine strings widen the panel up to 22 lines, then elide.
++    const float expanded_w = std::max({compact_w, std::round(line * 14.f),
++                                       std::min(std::round(info_w + 2.f * pad_x), std::round(line * 22.f))});
++    // Stacked below the compact row: caption, graph, hardware rows, info rows;
++    // the gaps here are the ones the drawing code below uses.
++    const float graph_gap = graph && !(rows.empty() && info.empty()) ? std::round(line * .5f) : 0.f;
++    const float info_gap = !rows.empty() && !info.empty() ? std::round(line * .35f) : 0.f;
++    const float body = (caption ? line * 1.15f : 0.f) + graph_h + graph_gap + rows.size() * row_h
++                       + info_gap + info.size() * info_h;
++    const float expanded_h = body > 0.f ? std::round(pad + line + line * .6f + body + pad) : compact_h;
++    s.width.step(expanded ? expanded_w : compact_w, dt, snap);
++    s.height.step(expanded ? expanded_h : compact_h, dt, snap);
++    const float w_base = std::max(compact_h, std::round(s.width.value));
++    const float w = w_base + extra;
++    const float h = std::max(compact_h * .5f, std::round(s.height.value));
++    const float progress = expanded_h > compact_h ? std::clamp((h - compact_h) / (expanded_h - compact_h), 0.f, 1.f) : 0.f;
++    // Details appear only once the shape is mostly open and leave first on close.
++    const float detail = std::clamp((progress - .55f) / .45f, 0.f, 1.f);
++
++    const float margin = p.enabled[OVERLAY_PARAM_ENABLED_hud_no_margin] ? 0.f : 10.f;
++    // Centred on the size without the badge, so a badge grows to the left
++    // while the right edge stays still.
++    const ImVec2 pos(std::round((io.DisplaySize.x - w_base) * .5f + p.offset_x) - extra, std::round(margin + p.offset_y));
++    data.main_window_pos = pos;
++    ImGui::SetNextWindowPos(pos, ImGuiCond_Always);
++    ImGui::SetNextWindowSize(ImVec2(w, h), ImGuiCond_Always);
++    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.f, 0.f));
++    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, std::min(radius, h * .5f));
++    ImGui::PushStyleVar(ImGuiStyleVar_WindowMinSize, ImVec2(1.f, 1.f));
++    ImGui::Begin("Main", &gui_open, ImGuiWindowFlags_NoDecoration);
++    vela_shadow_draw(p.vela_shadow_alpha, p.vela_shadow_color, radius, p.vela_shadow_offset_x, p.vela_shadow_offset_y);
++    vela_blur_draw(p.vela_background_blur, radius);
++    vela_background_draw(p.vela_background_noise, p.background_alpha, radius);
++
++    auto* draw = ImGui::GetWindowDrawList();
++    draw->PushClipRect(pos, ImVec2(pos.x + w, pos.y + h), true);
++
++    // Compact row, centred; it stays at the top while the panel opens below.
++    float x = pos.x + std::round((w - row_width - extra) * .5f);
++    const float row_y = pos.y + pad;
++    // The dot glows softly in its own colour; while an event badge is shown
++    // the glow breathes gently (1.4 s period) unless animations are off.
++    float glow = .42f, glow_spread = dot * 1.1f;
++    if (badge_t > 0.f && p.vela_capsule_animations) {
++        const float wave = .5f - .5f * std::cos(float(now - s.badge_since) * 6.2832f / 1.4f);
++        glow += .3f * wave * std::min(badge_t, 1.f);
++        glow_spread *= 1.f + .35f * wave * std::min(badge_t, 1.f);
++    }
++    if (badge_t <= 0.f) {
++        const ImVec2 c(x + dot, row_y + line * .5f);
++        vela_capsule_glow(draw, ImVec2(c.x - dot, c.y - dot), ImVec2(c.x + dot, c.y + dot), dot, status, glow_spread, glow);
++        draw->AddCircleFilled(c, dot, ImGui::ColorConvertFloat4ToU32(status), 20);
++    } else {
++        const ImVec2 b0(x, row_y + std::round((line - badge_h) * .5f));
++        const ImVec2 b1(x + badge_w, b0.y + badge_h);
++        vela_capsule_glow(draw, b0, b1, badge_h * .5f, status, glow_spread, glow);
++        draw->AddRectFilled(b0, b1, ImGui::ColorConvertFloat4ToU32(status), badge_h * .5f);
++        // Dark text on the status colour, faded in once the pill is mostly
++        // open and clipped to it while it grows or shrinks.
++        const float text_alpha = std::clamp((badge_t - .55f) / .35f, 0.f, 1.f);
++        if (text_alpha > 0.f) {
++            draw->PushClipRect(b0, b1, true);
++            const ImVec2 tp(std::round(b0.x + (badge_w - badge_text_w) * .5f), std::round(b0.y + (badge_h - badge_size) * .5f));
++            draw->AddText(font, badge_size, tp,
++                          ImGui::ColorConvertFloat4ToU32(HUDElements.vela_color(.04f, .04f, .05f, .88f * text_alpha)),
++                          s.badge_text.c_str());
++            draw->PopClipRect();
++        }
++    }
++    x += badge_w + (pieces.empty() ? 0.f : dot_gap);
++    // Visible (ink) edges of a glyph drawn at x; ImGui snaps text to whole pixels.
++    auto ink = [](ImFont* face, float face_size, unsigned c) {
++        const ImFontGlyph* glyph = face->FindGlyph(ImWchar(c));
++        const float scale = face_size / face->FontSize;
++        return glyph ? ImVec4(glyph->X0 * scale, glyph->X1 * scale, glyph->AdvanceX * scale, 0.f) : ImVec4();
++    };
++    float ink_end = x;
++    for (size_t i = 0; i < pieces.size(); ++i) {
++        const auto& piece = pieces[i];
++        if (piece.separator && i + 1 < pieces.size()) {
++            // Reserved digits and side bearings leave uneven blanks, so place
++            // the dot halfway between the ink on either side of it.
++            const auto& next = pieces[i + 1];
++            const float advance = font->CalcTextSizeA(size, FLT_MAX, 0.f, piece.text.c_str()).x;
++            const float next_w = font->CalcTextSizeA(size, FLT_MAX, 0.f, next.text.c_str()).x;
++            const float next_ink = std::round(x + advance + std::round(next.field) - next_w)
++                + ink(font, size, (unsigned char)next.text[0]).x - next.held;
++            const ImVec4 mark = ink(font, size, 0xb7);
++            const float mark_x = ink(font, size, ' ').z + (mark.x + mark.y) * .5f;
++            // Proportional digits move the number's edge a little on every
++            // update: ease towards the middle instead of twitching with it.
++            const float target = (ink_end + next_ink) * .5f - mark_x - x;
++            const float moved = target - s.separator_x;
++            s.separator_x = snap || std::abs(moved) > size
++                ? target : s.separator_x + moved * (1.f - std::exp(-dt * 6.f));
++            vela_capsule_text(draw, font, size, ImVec2(x + s.separator_x, row_y),
++                              piece.color, piece.text.c_str(), p);
++            x += advance;
++            continue;
++        }
++        // Units share the value's top edge, as MangoHud draws them. Numbers
++        // sit right-aligned in their fixed field, next to their unit.
++        ImFont* face = piece.unit ? small : font;
++        const float face_size = piece.unit ? small_size : size;
++        if (piece.field > 0.f) {
++            const float field = std::round(piece.field);
++            const float text_w = face->CalcTextSizeA(face_size, FLT_MAX, 0.f, piece.text.c_str()).x;
++            vela_capsule_text(draw, face, face_size, ImVec2(x + field - text_w, row_y), piece.color, piece.text.c_str(), p);
++            x += field;
++        } else {
++            const float start = std::round(x);
++            const float advance = vela_capsule_text(draw, face, face_size, ImVec2(x, row_y), piece.color, piece.text.c_str(), p);
++            const ImVec4 last = ink(face, face_size, (unsigned char)piece.text.back());
++            ink_end = start + advance - last.z + last.y;
++            x += advance;
++        }
++    }
++
++    if (detail > 0.f) {
++        const float left = pos.x + pad_x, right = pos.x + w - pad_x;
++        float y = row_y + line + line * .6f;
++        if (caption) {
++            snprintf(buffer, sizeof(buffer), "Stutter  %.1f ms", s.spike_ms);
++            vela_capsule_text(draw, font, size, ImVec2(left, y), red, buffer, p, detail);
++            y += line * 1.15f;
++        }
++        // The same graph as MangoHud's table HUD (HudElements::frame_timing):
++        // its samples, 0-50 ms scale, frametime_color and 1.5 px line.
++        if (graph && frametime_data.size() > 1) {
++            const bool fitted = p.enabled[OVERLAY_PARAM_ENABLED_dynamic_frame_timing];
++            const float low = fitted ? float(min_frametime) : 0.f;
++            const float range = std::max(fitted ? float(max_frametime) - low : 50.f, .001f);
++            const float step = (right - left) / float(frametime_data.size() - 1);
++            std::vector<ImVec2> points;
++            points.reserve(frametime_data.size());
++            for (size_t i = 0; i < frametime_data.size(); ++i) {
++                const float level = std::clamp((frametime_data[i] - low) / range, 0.f, 1.f);
++                points.emplace_back(left + i * step, y + graph_h - 1.f - level * (graph_h - 2.f));
++            }
++            draw->AddPolyline(points.data(), int(points.size()),
++                              vela_capsule_fade(HUDElements.colors.frametime, detail), 0, 1.5f);
++        }
++        y += graph_h + graph_gap;
++        const float middle_right = right - std::round(line * 3.6f);
++        for (const auto& row : rows) {
++            vela_capsule_text(draw, font, size, ImVec2(left, y), row.color, row.label.c_str(), p, detail);
++            auto right_text = [&](const std::string& value, float edge) {
++                if (value.empty()) return;
++                const float tw = font->CalcTextSizeA(size, FLT_MAX, 0.f, value.c_str()).x;
++                vela_capsule_text(draw, font, size, ImVec2(edge - tw, y), text, value.c_str(), p, detail);
++            };
++            right_text(row.middle, middle_right);
++            right_text(row.right, right);
++            y += row_h;
++        }
++        y += info_gap;
++        for (const auto& row : info) {
++            const float label_w = vela_capsule_text(draw, secondary, secondary_size, ImVec2(left, y), row.color,
++                                                    row.label.c_str(), p, detail);
++            // Right-aligned value, elided from the end when it would reach the label.
++            std::string value = row.right;
++            const float room = right - left - label_w - secondary_size;
++            auto width = [&](const std::string& t) { return secondary->CalcTextSizeA(secondary_size, FLT_MAX, 0.f, t.c_str()).x; };
++            if (width(value) > room) {
++                while (!value.empty() && width(value + "\xe2\x80\xa6") > room) {
++                    value.pop_back();
++                    while (!value.empty() && (value.back() & 0xC0) == 0x80) value.pop_back(); // whole UTF-8 characters
++                }
++                value += "\xe2\x80\xa6";
++            }
++            vela_capsule_text(draw, secondary, secondary_size, ImVec2(right - width(value), y), text,
++                              value.c_str(), p, detail);
++            y += info_h;
++        }
++    }
++    draw->PopClipRect();
++    vela_border_draw(p.vela_border_width, p.vela_border_alpha, p.vela_border_color, radius);
++    ImGui::End();
++    ImGui::PopStyleVar(3);
++    window_size = ImVec2(w, h);
++}
+diff --git a/src/vela_capsule_shape.h b/src/vela_capsule_shape.h
+new file mode 100644
+index 0000000..1422f0a
+--- /dev/null
++++ b/src/vela_capsule_shape.h
+@@ -0,0 +1,39 @@
++#pragma once
++// Shape shared by the Capsule HUD renderer and the font-atlas bake. The baked
++// shadow and the drawn capsule must use the same corner radius, so both derive
++// it here: round_corners, capped at a full pill (half the compact height).
++
++#include <algorithm>
++#include <atomic>
++#include <cfloat>
++#include <cmath>
++#include "overlay_params.h"
++
++// Flipped by the vela_capsule_toggle keybind (render thread, keybinds.cpp).
++inline std::atomic<bool> vela_capsule_key_open{false};
++
++// The same content inset as the standard HUD: Vela padding, never less than a
++// thick border needs.
++inline float vela_capsule_padding(const overlay_params& p)
++{
++    const float border = p.vela_border_alpha > 0.f && p.vela_border_width > 0.f && std::isfinite(p.vela_border_width)
++        ? std::clamp(p.vela_border_width, 0.f, 8.f) + 2.f : 0.f;
++    const float requested = std::isfinite(p.vela_padding) ? std::clamp(p.vela_padding, 0.f, 64.f) : 5.f;
++    return std::max(requested, border);
++}
++
++// Half the compact height: one text line plus padding above and below.
++inline float vela_capsule_half_height(const overlay_params& p)
++{
++    const float size = p.font_size > FLT_EPSILON ? p.font_size : 24.f;
++    const float scale = p.font_scale > FLT_EPSILON ? p.font_scale : 1.f;
++    return std::clamp(std::round(.5f * (size * scale + 2.f * vela_capsule_padding(p))), 4.f, 100.f);
++}
++
++// Corner radius from Background's Corner radius; at half the height or more
++// the capsule is a full pill (also when expanded: the cap uses the compact
++// height so the panel keeps the same corners as it opens).
++inline float vela_capsule_radius(const overlay_params& p)
++{
++    return std::min(float(p.round_corners), vela_capsule_half_height(p));
++}
+diff --git a/src/vela_color_state.h b/src/vela_color_state.h
+new file mode 100644
+index 0000000..b111ad6
+--- /dev/null
++++ b/src/vela_color_state.h
+@@ -0,0 +1,14 @@
++#pragma once
++// Runtime transfer state belongs to the presented surface, never to a saved
++// configuration snapshot. Keep the last snapshot alive to avoid pointer reuse.
++template<class Snapshot> struct VelaColorState {
++    const void* context=nullptr;
++    Snapshot snapshot;
++    template<class Apply> void sync(const void* current_context, const Snapshot& current, bool dirty, Apply apply) {
++        if (context==current_context && snapshot==current && !dirty) return;
++        auto local=*current;
++        apply(local);
++        context=current_context;
++        snapshot=current;
++    }
++};
+diff --git a/src/vela_sections.h b/src/vela_sections.h
+new file mode 100644
+index 0000000..b349576
+--- /dev/null
++++ b/src/vela_sections.h
+@@ -0,0 +1,297 @@
++#pragma once
++// Vela section layout, the only layout of the standard HUD:
++// frame rate, frame time and the frame time graph on top, then GPU, CPU and
++// system sections split by thin separators. Position, padding, background and
++// effects are the standard HUD's own. Only configurations with metrics Vela does
++// not offer keep MangoHud's table, so that no metric is lost (vela_sections_fit).
++//
++// Included only by overlay.cpp, after vela_capsule.h (text helpers).
++
++#include <set>
++
++// Everything enabled must be drawable here, so no metric silently disappears.
++inline bool vela_sections_fit(const overlay_params& p)
++{
++    if (!p.enabled[OVERLAY_PARAM_ENABLED_legacy_layout])
++        return false;
++    static constexpr overlay_param_enabled table_only[] = {
++        OVERLAY_PARAM_ENABLED_horizontal, OVERLAY_PARAM_ENABLED_fps_only,
++        OVERLAY_PARAM_ENABLED_hud_compact, OVERLAY_PARAM_ENABLED_histogram,
++        OVERLAY_PARAM_ENABLED_frame_timing_detailed, OVERLAY_PARAM_ENABLED_temp_fahrenheit,
++        OVERLAY_PARAM_ENABLED_gpu_core_clock, OVERLAY_PARAM_ENABLED_gpu_mem_clock,
++        OVERLAY_PARAM_ENABLED_gpu_mem_temp, OVERLAY_PARAM_ENABLED_gpu_junction_temp,
++        OVERLAY_PARAM_ENABLED_gpu_power, OVERLAY_PARAM_ENABLED_gpu_fan,
++        OVERLAY_PARAM_ENABLED_gpu_voltage, OVERLAY_PARAM_ENABLED_gpu_load_change,
++        OVERLAY_PARAM_ENABLED_cpu_mhz, OVERLAY_PARAM_ENABLED_cpu_power,
++        OVERLAY_PARAM_ENABLED_cpu_load_change, OVERLAY_PARAM_ENABLED_fps_color_change,
++        OVERLAY_PARAM_ENABLED_swap, OVERLAY_PARAM_ENABLED_throttling_status_graph,
++    };
++    for (const auto option : table_only)
++        if (p.enabled[option])
++            return false;
++    static const std::set<std::string> drawn = {
++        "fps", "frame_timing", "gpu_stats", "cpu_stats", "ram", "vram",
++        "engine_version", "vulkan_driver", "wine", "gamemode", "vkbasalt",
++    };
++    for (const auto& element : HUDElements.ordered_functions)
++        if (!drawn.count(element.name))
++            return false;
++    return true;
++}
++
++// Visible top and bottom of the digits, relative to the text position. Rows
++// are spaced by ink, so gaps above and below separators look equal in any font.
++struct VelaInk { float top, bottom; };
++inline VelaInk vela_sections_ink(const ImFont* font, float size)
++{
++    const float scale = size / font->FontSize;
++    const ImFontGlyph* glyph = font->FindGlyph('0');
++    return glyph ? VelaInk{glyph->Y0 * scale, glyph->Y1 * scale} : VelaInk{size * .2f, size * .8f};
++}
++
++inline void vela_sections_window(swapchain_stats& data, const overlay_params& p, ImVec2& window_size,
++                                 bool& gui_open, bool logging)
++{
++    const float scale = ImGui::GetIO().FontGlobalScale;
++    ImFont* font = ImGui::GetFont();
++    const float size = ImGui::GetFontSize();
++    ImFont* small = data.font_small ? data.font_small : font;
++    const float small_size = small->FontSize * scale;
++    ImFont* secondary = data.font_secondary ? data.font_secondary : font;
++    const float secondary_size = secondary->FontSize * scale;
++    // create_fonts adds the large frame rate digits last.
++    ImFont* large = ImGui::GetIO().Fonts->Fonts.back();
++    const float large_size = large->FontSize * scale;
++    auto width = [](ImFont* f, float s, const std::string& t) {
++        return f->CalcTextSizeA(s, FLT_MAX, 0.f, t.c_str()).x;
++    };
++    const VelaInk ink = vela_sections_ink(font, size), large_ink = vela_sections_ink(large, large_size),
++                  small_ink = vela_sections_ink(small, small_size),
++                  info_ink = vela_sections_ink(secondary, secondary_size);
++
++    const ImVec4 text = HUDElements.colors.text;
++    ImVec4 dim = text, rule = text;
++    dim.w *= .6f;
++    rule.w *= .16f;
++    char buffer[64];
++
++    const bool fps = p.enabled[OVERLAY_PARAM_ENABLED_fps];
++    const bool frametime = p.enabled[OVERLAY_PARAM_ENABLED_frametime];
++    const bool graph = p.enabled[OVERLAY_PARAM_ENABLED_frame_timing] && frametime_data.size() > 1;
++
++    struct Row { std::string label, middle, value, unit; ImVec4 color; bool quiet = false; };
++    std::vector<std::vector<Row>> sections;
++    auto gpu = gpus ? gpus->active_gpu() : nullptr;
++    auto load_row = [&](const char* label, int load, bool with_temp, int temp, ImVec4 color) {
++        Row row{label, "", std::to_string(load) + "%", "", color};
++        if (with_temp && temp > 0) {
++            row.middle = row.value;
++            row.value = std::to_string(temp) + "\xc2\xb0" "C";
++        }
++        return row;
++    };
++    std::vector<Row> rows;
++    if (p.enabled[OVERLAY_PARAM_ENABLED_gpu_stats] && gpu)
++        rows.push_back(load_row("GPU", gpu->metrics.load, p.enabled[OVERLAY_PARAM_ENABLED_gpu_temp],
++                                gpu->metrics.temp, HUDElements.colors.gpu));
++    if (p.enabled[OVERLAY_PARAM_ENABLED_vram] && gpu) {
++        const float used = gpu->metrics.sys_vram_used + (gpu->is_apu() ? gpu->metrics.gtt_used : 0.f);
++        snprintf(buffer, sizeof(buffer), "%.1f", used);
++        rows.push_back({"VRAM", "", buffer, " GiB", dim});
++    }
++    if (!rows.empty())
++        sections.push_back(std::move(rows));
++    rows.clear();
++    if (p.enabled[OVERLAY_PARAM_ENABLED_cpu_stats]) {
++        const auto& cpu = cpuStats.GetCPUDataTotal();
++        rows.push_back(load_row("CPU", int(cpu.percent), p.enabled[OVERLAY_PARAM_ENABLED_cpu_temp],
++                                cpu.temp, HUDElements.colors.cpu));
++    }
++    if (p.enabled[OVERLAY_PARAM_ENABLED_ram]) {
++        snprintf(buffer, sizeof(buffer), "%.1f", memused);
++        rows.push_back({"RAM", "", buffer, " GiB", dim});
++    }
++    if (!rows.empty())
++        sections.push_back(std::move(rows));
++
++    // System section. An inactive GameMode or vkBasalt reads as a dimmed Off.
++    std::vector<Row> info;
++    if (p.enabled[OVERLAY_PARAM_ENABLED_engine_version]) {
++        std::string version;
++        if (HUDElements.is_vulkan) {
++            const auto& v = data.version_vk;
++            snprintf(buffer, sizeof(buffer), "%d.%d.%d", v.major, v.minor, v.patch);
++            if (data.engine == EngineTypes::DXVK || data.engine == EngineTypes::VKD3D)
++                version = data.engineVersion + " / ";
++        } else {
++            snprintf(buffer, sizeof(buffer), "%d.%d%s", data.version_gl.major, data.version_gl.minor,
++                     data.version_gl.is_gles ? " ES" : "");
++        }
++        info.push_back({HUDElements.is_vulkan ? "Vulkan" : "OpenGL", "", version + buffer, "", dim});
++    }
++    if (p.enabled[OVERLAY_PARAM_ENABLED_vulkan_driver] && !data.driverName.empty())
++        info.push_back({"Driver", "", data.driverName, "", dim});
++    if (p.enabled[OVERLAY_PARAM_ENABLED_wine] && !wineVersion.empty())
++        info.push_back({"Wine", "", wineVersion, "", dim});
++    auto status = [&](const char* label, bool active) {
++        info.push_back({label, "", active ? "On" : "Off", "", dim, !active});
++    };
++    if (p.enabled[OVERLAY_PARAM_ENABLED_gamemode])
++        status("GameMode", HUDElements.gamemode_bol);
++    if (p.enabled[OVERLAY_PARAM_ENABLED_vkbasalt])
++        status("vkBasalt", HUDElements.vkbasalt_bol);
++
++    const bool top = fps || frametime || graph;
++    if (!top && sections.empty() && info.empty()) {
++        window_size = ImVec2(1.f, 1.f);
++        return;
++    }
++
++    // Width from the widest values a row can hold, so it stays still while
++    // numbers change. Only long driver / Wine strings widen it, up to a limit.
++    auto digit_width = [&](ImFont* f, float s) {
++        float widest = 0.f;
++        for (char digit = '0'; digit <= '9'; ++digit)
++            widest = std::max(widest, width(f, s, std::string(1, digit)));
++        return widest;
++    };
++    const float digit = digit_width(font, size), large_digit = digit_width(large, large_size);
++    const std::string fps_text = std::to_string(int(std::round(std::max(0.f, float(data.fps)))));
++    const float fps_field = std::round(fps_text.size() * large_digit);
++    const float temp_field = std::round(2.f * digit + width(font, size, "\xc2\xb0" "C"));
++    const float column_gap = std::round(size * .9f);
++    float content = std::round(size * 11.5f);
++    if (top)
++        content = std::max(content, (fps ? std::max(fps_text.size(), size_t(3)) * large_digit
++                                           + width(small, small_size, " FPS") + size * 1.2f : 0.f)
++                                    + (frametime ? 3.f * digit + width(font, size, ".")
++                                                   + width(small, small_size, " ms") : 0.f));
++    for (const auto& section : sections)
++        for (const auto& row : section)
++            content = std::max(content, width(font, size, row.label) + size
++                               + (row.middle.empty() ? 0.f : 3.f * digit + width(font, size, "%") + column_gap)
++                               + temp_field);
++    const float info_limit = std::max(content, size * 18.f);
++    for (auto& row : info) {
++        row.value.erase(std::remove(row.value.begin(), row.value.end(), '\n'), row.value.end());
++        content = std::max(content, std::min(info_limit, width(secondary, secondary_size, row.label + "    " + row.value)));
++    }
++    content = std::ceil(content);
++
++    // Heights, all measured between visible edges.
++    const float inset = vela_capsule_padding(p) + std::round(size * .2f);
++    const float gap = std::round(size * .62f);      // text or graph to a separator
++    const float row_gap = std::round(size * .58f);  // between rows of a section
++    const float thickness = std::max(1.f, std::round(size / 24.f));
++    const float row_h = std::round(ink.bottom - ink.top), info_h = std::round(info_ink.bottom - info_ink.top);
++    const float info_gap = std::round(std::max(size * .4f, info_h * .7f));
++    const VelaInk head = fps ? large_ink : ink;
++    const float head_h = fps || frametime ? std::round(head.bottom - head.top) : 0.f;
++    const float graph_h = graph ? std::round(size * 1.4f) : 0.f;
++    const float graph_gap = graph && head_h > 0.f ? std::round(size * .45f) : 0.f;
++    const int blocks = int(top) + int(sections.size()) + int(!info.empty());
++    float height = 2.f * inset + head_h + graph_gap + graph_h + (blocks - 1) * (2.f * gap + thickness);
++    for (const auto& section : sections)
++        height += section.size() * row_h + (section.size() - 1) * row_gap;
++    if (!info.empty())
++        height += info.size() * info_h + (info.size() - 1) * info_gap;
++
++    window_size = ImVec2(content + 2.f * inset, height);
++    position_layer(data, p, window_size); // this frame's size, same screen anchor
++    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.f, 0.f));
++    ImGui::PushStyleVar(ImGuiStyleVar_WindowMinSize, ImVec2(1.f, 1.f));
++    ImGui::Begin("Main", &gui_open, ImGuiWindowFlags_NoDecoration);
++    vela_shadow_draw(p.vela_shadow_alpha, p.vela_shadow_color, p.round_corners, p.vela_shadow_offset_x, p.vela_shadow_offset_y);
++    vela_blur_draw(p.vela_background_blur, p.round_corners);
++    vela_background_draw(p.vela_background_noise, p.background_alpha, p.round_corners);
++
++    auto* draw = ImGui::GetWindowDrawList();
++    const ImVec2 pos = ImGui::GetWindowPos();
++    const float left = pos.x + inset, right = left + content;
++    float y = pos.y + inset;
++    // `line` is where the digits' visible bottom sits: every font shares it.
++    auto put = [&](ImFont* f, float s, const VelaInk& i, float x, float line, ImVec4 color, const std::string& t) {
++        return vela_capsule_text(draw, f, s, ImVec2(x, line - i.bottom), color, t.c_str(), p);
++    };
++    // Number with a small dimmed unit, ending at `edge`.
++    auto put_right = [&](float edge, float line, const std::string& value, const std::string& unit) {
++        const float unit_w = unit.empty() ? 0.f : width(small, small_size, unit);
++        put(font, size, ink, edge - unit_w - width(font, size, value), line, text, value);
++        if (!unit.empty())
++            put(small, small_size, small_ink, edge - unit_w, line, dim, unit);
++    };
++    bool first = true;
++    auto separator = [&] {
++        if (!first) {
++            y = std::round(y + gap);
++            draw->AddRectFilled(ImVec2(left, y), ImVec2(right, y + thickness), vela_capsule_fade(rule, 1.f));
++            y += thickness + gap;
++        }
++        first = false;
++    };
++
++    if (top) {
++        separator();
++        const float line = y + head_h;
++        if (fps) {
++            put(large, large_size, large_ink, left, line, text, fps_text);
++            put(small, small_size, small_ink, left + fps_field, line, dim, " FPS");
++        }
++        if (frametime) {
++            snprintf(buffer, sizeof(buffer), "%.1f", data.fps > 0. ? 1000. / data.fps : 0.);
++            put_right(right, line, buffer, " ms");
++        }
++        y += head_h + graph_gap;
++        // The table HUD's graph: its samples, 0-50 ms scale, colour and width.
++        if (graph) {
++            const bool fitted = p.enabled[OVERLAY_PARAM_ENABLED_dynamic_frame_timing];
++            const float low = fitted ? float(min_frametime) : 0.f;
++            const float range = std::max(fitted ? float(max_frametime) - low : 50.f, .001f);
++            const float step = content / float(frametime_data.size() - 1);
++            std::vector<ImVec2> points;
++            points.reserve(frametime_data.size());
++            for (size_t i = 0; i < frametime_data.size(); ++i) {
++                const float level = std::clamp((frametime_data[i] - low) / range, 0.f, 1.f);
++                points.emplace_back(left + i * step, y + graph_h - 1.f - level * (graph_h - 2.f));
++            }
++            draw->AddPolyline(points.data(), int(points.size()),
++                              vela_capsule_fade(HUDElements.colors.frametime, 1.f), 0, 1.5f);
++        }
++        y += graph_h;
++    }
++    for (const auto& section : sections) {
++        separator();
++        for (size_t i = 0; i < section.size(); ++i) {
++            const auto& row = section[i];
++            y += (i ? row_gap : 0.f) + row_h;
++            put(font, size, ink, left, y, row.color, row.label);
++            if (!row.middle.empty())
++                put_right(right - temp_field - column_gap, y, row.middle, "");
++            put_right(right, y, row.value, row.unit);
++        }
++    }
++    if (!info.empty()) {
++        separator();
++        for (size_t i = 0; i < info.size(); ++i) {
++            const auto& row = info[i];
++            y += (i ? info_gap : 0.f) + info_h;
++            const float label_w = put(secondary, secondary_size, info_ink, left, y, row.color, row.label);
++            // Elided from the end when it would reach the label.
++            std::string value = row.value;
++            const float room = content - label_w - secondary_size;
++            if (width(secondary, secondary_size, value) > room) {
++                while (!value.empty() && width(secondary, secondary_size, value + "...") > room) {
++                    value.pop_back();
++                    while (!value.empty() && (value.back() & 0xC0) == 0x80) value.pop_back(); // whole UTF-8 characters
++                }
++                value += "...";
++            }
++            put(secondary, secondary_size, info_ink, right - width(secondary, secondary_size, value), y, row.quiet ? dim : text, value);
++        }
++    }
++    if (logging)
++        draw->AddCircleFilled(ImVec2(pos.x + window_size.x - 15.f, pos.y + 15.f), 10.f, p.engine_color, 20);
++    vela_border_draw(p.vela_border_width, p.vela_border_alpha, p.vela_border_color, p.round_corners);
++    ImGui::End();
++    ImGui::PopStyleVar(2);
++}
+diff --git a/src/vulkan.cpp b/src/vulkan.cpp
+index 6bb2256..2091a53 100644
+--- a/src/vulkan.cpp
++++ b/src/vulkan.cpp
+@@ -47,6 +47,9 @@
+ #include "vk_enum_to_str.h"
+ 
+ #include "overlay.h"
++#include "vela_blur.h"
++#include "vela_color_state.h"
++#include "string_utils.h"
+ #include "notify.h"
+ #include "blacklist.h"
+ #include "pci_ids.h"
+@@ -125,6 +128,14 @@ struct queue_data {
+ };
+ 
+ struct overlay_draw {
++   struct {
++      VkImage image=VK_NULL_HANDLE;
++      VkImageView view=VK_NULL_HANDLE;
++      VkDeviceMemory memory=VK_NULL_HANDLE;
++      VkDescriptorSet descriptor=VK_NULL_HANDLE;
++      VkFramebuffer framebuffer=VK_NULL_HANDLE;
++   } blur[3]; // half-size capture, then two reduced images
++   unsigned blur_width=0, blur_height=0;
+    VkCommandBuffer command_buffer;
+ 
+    VkSemaphore cross_engine_semaphore;
+@@ -143,11 +154,18 @@ struct overlay_draw {
+ 
+ /* Mapped from VkSwapchainKHR */
+ struct swapchain_data {
++   bool blur_supported=false, blur_warned=false;
++   VkRenderPass blur_pass=VK_NULL_HANDLE;
++   VkPipeline blur_pipeline=VK_NULL_HANDLE;
++   VkColorSpaceKHR blur_colorspace{};
++   VkImageUsageFlags blur_surface_usage=0;
++   VkFormatFeatureFlags blur_format_features=0;
+    struct device_data *device;
+ 
+    VkSwapchainKHR swapchain;
+    unsigned width, height;
+    VkFormat format;
++   VkColorSpaceKHR color_space;
+ 
+    std::vector<VkImage> images;
+    std::vector<VkImageView> image_views;
+@@ -474,6 +492,9 @@ static void snapshot_swapchain_frame(struct swapchain_data *data)
+ #endif
+ }
+ 
++static void convert_colors_vk(VkFormat format, VkColorSpaceKHR colorspace,
++                              struct swapchain_stats& sw_stats, struct overlay_params& params);
++
+ static void compute_swapchain_display(struct swapchain_data *data)
+ {
+    struct device_data *device_data = data->device;
+@@ -483,8 +504,11 @@ static void compute_swapchain_display(struct swapchain_data *data)
+       return;
+ 
+    ImGui::SetCurrentContext(data->imgui_context);
+-   if (HUDElements.colors.update)
+-      HUDElements.convert_colors(instance_data->params);
++   static thread_local VelaColorState<std::shared_ptr<overlay_params>> color_state;
++   color_state.sync(data->imgui_context, get_params(), HUDElements.colors.update,
++      [&](overlay_params& local) {
++         convert_colors_vk(data->format, data->color_space, data->sw_stats, local);
++      });
+ 
+    ImGui::NewFrame();
+    {
+@@ -636,7 +660,8 @@ static void create_image(struct swapchain_data *data,
+                         VkFormat format,
+                         VkImage& image,
+                         VkDeviceMemory& image_mem,
+-                        VkImageView& image_view)
++                        VkImageView& image_view,
++                        VkImageUsageFlags usage = VK_IMAGE_USAGE_TRANSFER_DST_BIT)
+ {
+    struct device_data *device_data = data->device;
+ 
+@@ -651,7 +676,7 @@ static void create_image(struct swapchain_data *data,
+    image_info.arrayLayers = 1;
+    image_info.samples = VK_SAMPLE_COUNT_1_BIT;
+    image_info.tiling = VK_IMAGE_TILING_OPTIMAL;
+-   image_info.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
++   image_info.usage = VK_IMAGE_USAGE_SAMPLED_BIT | usage;
+    image_info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+    image_info.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+    VK_CHECK(device_data->vtable.CreateImage(device_data->device, &image_info,
+@@ -692,7 +717,8 @@ static VkDescriptorSet create_image_with_desc(struct swapchain_data *data,
+                                           VkFormat format,
+                                           VkImage& image,
+                                           VkDeviceMemory& image_mem,
+-                                          VkImageView& image_view)
++                                          VkImageView& image_view,
++                                          VkImageUsageFlags usage = VK_IMAGE_USAGE_TRANSFER_DST_BIT)
+ {
+    struct device_data *device_data = data->device;
+ 
+@@ -707,10 +733,12 @@ static VkDescriptorSet create_image_with_desc(struct swapchain_data *data,
+                                                        &alloc_info,
+                                                        &descriptor_set));
+ 
+-   create_image(data, descriptor_set, width, height, format, image, image_mem, image_view);
++   create_image(data, descriptor_set, width, height, format, image, image_mem, image_view, usage);
+    return descriptor_set;
+ }
+ 
++#include "vela_blur_vk.h"
++
+ static void check_fonts(struct swapchain_data* data)
+ {
+    struct device_data *device_data = data->device;
+@@ -810,6 +838,9 @@ static struct overlay_draw *render_swapchain_display(struct swapchain_data *data
+       return nullptr;
+ 
+    struct overlay_draw *draw = get_overlay_draw(data, image_index);
++   const auto blur_region=vela_blur_region(data->width,data->height);
++   const bool blur_ready=vela_blur_available && vela_blur_request.active
++       && vela_vk_prepare_capture(data,draw,blur_region);
+ 
+    device_data->vtable.ResetCommandBuffer(draw->command_buffer, 0);
+ 
+@@ -833,10 +864,10 @@ static struct overlay_draw *render_swapchain_display(struct swapchain_data *data
+    VkImageMemoryBarrier imb;
+    imb.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+    imb.pNext = nullptr;
+-   imb.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+-   imb.dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
++   imb.srcAccessMask = blur_ready ? VK_ACCESS_MEMORY_WRITE_BIT : VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
++   imb.dstAccessMask = blur_ready ? VK_ACCESS_TRANSFER_READ_BIT : (VK_ACCESS_COLOR_ATTACHMENT_READ_BIT|VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT);
+    imb.oldLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
+-   imb.newLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
++   imb.newLayout = blur_ready ? VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL : VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+    imb.image = data->images[image_index];
+    imb.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+    imb.subresourceRange.baseMipLevel = 0;
+@@ -846,13 +877,17 @@ static struct overlay_draw *render_swapchain_display(struct swapchain_data *data
+    imb.srcQueueFamilyIndex = present_queue->family_index;
+    imb.dstQueueFamilyIndex = device_data->graphic_queue->family_index;
+    device_data->vtable.CmdPipelineBarrier(draw->command_buffer,
+-                                          VK_PIPELINE_STAGE_ALL_GRAPHICS_BIT,
+-                                          VK_PIPELINE_STAGE_ALL_GRAPHICS_BIT,
++                                          blur_ready ? VK_PIPELINE_STAGE_ALL_COMMANDS_BIT : VK_PIPELINE_STAGE_ALL_GRAPHICS_BIT,
++                                          blur_ready ? VK_PIPELINE_STAGE_TRANSFER_BIT : VK_PIPELINE_STAGE_ALL_GRAPHICS_BIT,
+                                           0,          /* dependency flags */
+                                           0, nullptr, /* memory barriers */
+                                           0, nullptr, /* buffer memory barriers */
+                                           1, &imb);   /* image memory barriers */
+ 
++   if (blur_ready) {
++      vela_vk_record_capture(data,draw,image_index,blur_region);
++      vela_vk_record_blur(data,draw,blur_region);
++   }
+    device_data->vtable.CmdBeginRenderPass(draw->command_buffer, &render_pass_info,
+                                           VK_SUBPASS_CONTENTS_INLINE);
+ 
+@@ -971,6 +1006,19 @@ static struct overlay_draw *render_swapchain_display(struct swapchain_data *data
+          device_data->vtable.CmdBindDescriptorSets(draw->command_buffer, VK_PIPELINE_BIND_POINT_GRAPHICS,
+                                                    data->pipeline_layout, 0, 1, desc_set, 0, NULL);
+ #endif
++         const bool blur_command=pcmd->TextureId==vela_blur_texture();
++         if (blur_command && !blur_ready) { idx_offset+=pcmd->ElemCount; continue; }
++         VkDescriptorSet texture=blur_command ? draw->blur[1].descriptor : reinterpret_cast<VkDescriptorSet>(data->font_atlas->TexID);
++         device_data->vtable.CmdBindDescriptorSets(draw->command_buffer,VK_PIPELINE_BIND_POINT_GRAPHICS,
++             data->pipeline_layout,0,1,&texture,0,nullptr);
++         float fragment[8]={};
++         if (blur_command) {
++             const auto& b=blur_region;
++             const float constants[8]={b.smoothness,0,1,vela_vk_linear(data),b.origin[0],b.origin[1],b.scale[0],b.scale[1]};
++             std::copy(constants,constants+8,fragment);
++         }
++         device_data->vtable.CmdPushConstants(draw->command_buffer,data->pipeline_layout,
++             VK_SHADER_STAGE_FRAGMENT_BIT,16,sizeof(fragment),fragment);
+          // Draw
+          device_data->vtable.CmdDrawIndexed(draw->command_buffer, pcmd->ElemCount, 1, idx_offset, vtx_offset, 0);
+ 
+@@ -1040,7 +1088,7 @@ static struct overlay_draw *render_swapchain_display(struct swapchain_data *data
+       device_data->vtable.QueueSubmit(device_data->graphic_queue->queue, 1, &submit_info, draw->fence);
+    } else {
+       // wait in the fragment stage until the swapchain image is ready
+-      std::vector<VkPipelineStageFlags> stages_wait(n_wait_semaphores, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT);
++      std::vector<VkPipelineStageFlags> stages_wait(n_wait_semaphores, blur_ready ? VK_PIPELINE_STAGE_ALL_COMMANDS_BIT : VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT);
+ 
+       VkSubmitInfo submit_info = {};
+       submit_info.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
+@@ -1090,8 +1138,8 @@ static void setup_swapchain_data_pipeline(struct swapchain_data *data)
+    sampler_info.magFilter = VK_FILTER_LINEAR;
+    sampler_info.minFilter = VK_FILTER_LINEAR;
+    sampler_info.mipmapMode = VK_SAMPLER_MIPMAP_MODE_LINEAR;
+-   sampler_info.addressModeU = VK_SAMPLER_ADDRESS_MODE_REPEAT;
+-   sampler_info.addressModeV = VK_SAMPLER_ADDRESS_MODE_REPEAT;
++   sampler_info.addressModeU = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
++   sampler_info.addressModeV = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+    sampler_info.addressModeW = VK_SAMPLER_ADDRESS_MODE_REPEAT;
+    sampler_info.minLod = -1000;
+    sampler_info.maxLod = 1000;
+@@ -1102,10 +1150,10 @@ static void setup_swapchain_data_pipeline(struct swapchain_data *data)
+    /* Descriptor pool */
+    VkDescriptorPoolSize sampler_pool_size = {};
+    sampler_pool_size.type = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+-   sampler_pool_size.descriptorCount = 1;
++   sampler_pool_size.descriptorCount = 128; // font and three blur images per draw
+    VkDescriptorPoolCreateInfo desc_pool_info = {};
+    desc_pool_info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
+-   desc_pool_info.maxSets = 1;
++   desc_pool_info.maxSets = 128;
+    desc_pool_info.poolSizeCount = 1;
+    desc_pool_info.pPoolSizes = &sampler_pool_size;
+    VK_CHECK(device_data->vtable.CreateDescriptorPool(device_data->device,
+@@ -1142,15 +1190,18 @@ static void setup_swapchain_data_pipeline(struct swapchain_data *data)
+    /* Constants: we are using 'vec2 offset' and 'vec2 scale' instead of a full
+     * 3d projection matrix
+     */
+-   VkPushConstantRange push_constants[1] = {};
++   VkPushConstantRange push_constants[2] = {};
+    push_constants[0].stageFlags = VK_SHADER_STAGE_VERTEX_BIT;
+    push_constants[0].offset = sizeof(float) * 0;
+    push_constants[0].size = sizeof(float) * 4;
++   push_constants[1].stageFlags=VK_SHADER_STAGE_FRAGMENT_BIT;
++   push_constants[1].offset=16;
++   push_constants[1].size=32;
+    VkPipelineLayoutCreateInfo layout_info = {};
+    layout_info.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
+    layout_info.setLayoutCount = 1;
+    layout_info.pSetLayouts = &data->descriptor_layout;
+-   layout_info.pushConstantRangeCount = 1;
++   layout_info.pushConstantRangeCount = 2;
+    layout_info.pPushConstantRanges = push_constants;
+    VK_CHECK(device_data->vtable.CreatePipelineLayout(device_data->device,
+                                                      &layout_info,
+@@ -1265,6 +1316,28 @@ static void setup_swapchain_data_pipeline(struct swapchain_data *data)
+ //      update_image_descriptor(data, data->font_image_view[0], data->descriptor_set);
+ }
+ 
++// Wine's Wayland driver describes HDR to the compositor itself and presents both
++// HDR10 and scRGB as pass-through, the only spaces it does this for. Name the real
++// one, or the HUD treats HDR as SDR. Native pass-through content stays unknown.
++static VkColorSpaceKHR vela_color_space(VkFormat format, VkColorSpaceKHR space)
++{
++   static const bool wine = [] {
++      const std::string exe = get_exe_path();
++      return ends_with(exe, "wine-preloader") || ends_with(exe, "wine64-preloader");
++   }();
++   if (space != VK_COLOR_SPACE_PASS_THROUGH_EXT || !wine)
++      return space;
++   switch (format) {
++      case VK_FORMAT_A2B10G10R10_UNORM_PACK32:
++      case VK_FORMAT_A2R10G10B10_UNORM_PACK32:
++         return VK_COLOR_SPACE_HDR10_ST2084_EXT;
++      case VK_FORMAT_R16G16B16A16_SFLOAT:
++         return VK_COLOR_SPACE_EXTENDED_SRGB_LINEAR_EXT;
++      default:
++         return space;
++   }
++}
++
+ static void convert_colors_vk(VkFormat format, VkColorSpaceKHR colorspace, struct swapchain_stats& sw_stats, struct overlay_params& params)
+ {
+    /* TODO: Support more colorspacess */
+@@ -1336,6 +1409,7 @@ static void setup_swapchain_data(struct swapchain_data *data,
+    data->width = pCreateInfo->imageExtent.width;
+    data->height = pCreateInfo->imageExtent.height;
+    data->format = pCreateInfo->imageFormat;
++   data->color_space = vela_color_space(pCreateInfo->imageFormat, pCreateInfo->imageColorSpace);
+ 
+    data->imgui_context = ImGui::CreateContext(data->font_atlas);
+ #ifdef __linux__
+@@ -1345,7 +1419,10 @@ static void setup_swapchain_data(struct swapchain_data *data,
+ 
+    ImGui::GetIO().IniFilename = NULL;
+    ImGui::GetIO().DisplaySize = ImVec2((float)data->width, (float)data->height);
+-   convert_colors_vk(pCreateInfo->imageFormat, pCreateInfo->imageColorSpace, data->sw_stats, device_data->instance->params);
++   auto color_params = *get_params();
++   convert_colors_vk(data->format, data->color_space, data->sw_stats, color_params);
++   SPDLOG_INFO("Vela HUD color mode: format={} colorspace={} effective={} transfer={}",
++      int(data->format), int(pCreateInfo->imageColorSpace), int(data->color_space), color_params.transfer_function);
+ 
+    /* Render pass */
+    VkAttachmentDescription attachment_desc = {};
+@@ -1370,7 +1447,7 @@ static void setup_swapchain_data(struct swapchain_data *data,
+    dependency.srcStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+    dependency.dstStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+    dependency.srcAccessMask = 0;
+-   dependency.dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
++   dependency.dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_READ_BIT|VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+    VkRenderPassCreateInfo render_pass_info = {};
+    render_pass_info.sType = VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO;
+    render_pass_info.attachmentCount = 1;
+@@ -1467,6 +1544,7 @@ static void shutdown_swapchain_data(struct swapchain_data *data)
+    struct device_data *device_data = data->device;
+ 
+    for (auto draw : data->draws) {
++      vela_vk_destroy_capture(device_data,draw);
+       device_data->vtable.DestroySemaphore(device_data->device, draw->cross_engine_semaphore, NULL);
+       device_data->vtable.DestroySemaphore(device_data->device, draw->semaphore, NULL);
+       device_data->vtable.DestroyFence(device_data->device, draw->fence, NULL);
+@@ -1487,6 +1565,7 @@ static void shutdown_swapchain_data(struct swapchain_data *data)
+    device_data->vtable.DestroyCommandPool(device_data->device, data->command_pool, NULL);
+ 
+    device_data->vtable.DestroyPipeline(device_data->device, data->pipeline, NULL);
++   vela_vk_destroy_pipeline(data);
+    device_data->vtable.DestroyPipelineLayout(device_data->device, data->pipeline_layout, NULL);
+ 
+    device_data->vtable.DestroyDescriptorPool(device_data->device,
+@@ -1512,6 +1591,21 @@ static struct overlay_draw *before_present(struct swapchain_data *swapchain_data
+    snapshot_swapchain_frame(swapchain_data);
+ 
+    if (swapchain_data->sw_stats.n_frames > 0) {
++      vela_blur_available=swapchain_data->blur_supported &&
++          present_queue->family_index==swapchain_data->device->graphic_queue->family_index;
++      if (!vela_blur_available && get_params()->vela_background_blur>0 && !swapchain_data->blur_warned) {
++          SPDLOG_WARN("Vela blur unavailable: format={} colorspace={} copyable/filterable={} surface_usage=0x{:x} format_features=0x{:x} graphics_family={} present_family={} images={}",
++              int(swapchain_data->format), int(swapchain_data->blur_colorspace), swapchain_data->blur_supported,
++              swapchain_data->blur_surface_usage, swapchain_data->blur_format_features,
++              swapchain_data->device->graphic_queue->family_index, present_queue->family_index, swapchain_data->images.size());
++          swapchain_data->blur_warned=true;
++      }
++      if (vela_blur_available && get_params()->vela_background_blur>0 && !swapchain_data->blur_warned) {
++          SPDLOG_INFO("Vela blur enabled: format={} colorspace={} graphics_family={} present_family={}",
++              int(swapchain_data->format), int(swapchain_data->blur_colorspace),
++              swapchain_data->device->graphic_queue->family_index, present_queue->family_index);
++          swapchain_data->blur_warned=true;
++      }
+       compute_swapchain_display(swapchain_data);
+       draw = render_swapchain_display(swapchain_data, present_queue,
+                                       wait_semaphores, n_wait_semaphores,
+@@ -1572,10 +1666,39 @@ static VkResult overlay_CreateSwapchainKHR(
+       }
+    }
+ 
++   bool blur_supported=false;
++   const bool sdr=createInfo.imageColorSpace==VK_COLOR_SPACE_SRGB_NONLINEAR_KHR && (createInfo.imageFormat==VK_FORMAT_B8G8R8A8_UNORM || createInfo.imageFormat==VK_FORMAT_B8G8R8A8_SRGB
++       || createInfo.imageFormat==VK_FORMAT_R8G8B8A8_UNORM || createInfo.imageFormat==VK_FORMAT_R8G8B8A8_SRGB
++       || createInfo.imageFormat==VK_FORMAT_A2B10G10R10_UNORM_PACK32 || createInfo.imageFormat==VK_FORMAT_A2R10G10B10_UNORM_PACK32);
++   // PQ stores perceptual codes and blurs like SDR; linear scRGB is converted in the shader.
++   const auto color_space=vela_color_space(createInfo.imageFormat,createInfo.imageColorSpace);
++   const bool hdr=(color_space==VK_COLOR_SPACE_HDR10_ST2084_EXT
++       && (createInfo.imageFormat==VK_FORMAT_A2B10G10R10_UNORM_PACK32 || createInfo.imageFormat==VK_FORMAT_A2R10G10B10_UNORM_PACK32))
++       || (color_space==VK_COLOR_SPACE_EXTENDED_SRGB_LINEAR_EXT && createInfo.imageFormat==VK_FORMAT_R16G16B16A16_SFLOAT);
++   VkSurfaceCapabilitiesKHR capabilities{};
++   auto get_caps=reinterpret_cast<PFN_vkGetPhysicalDeviceSurfaceCapabilitiesKHR>(
++       instance_data->vtable.GetInstanceProcAddr(instance_data->instance,"vkGetPhysicalDeviceSurfaceCapabilitiesKHR"));
++   auto get_format=reinterpret_cast<PFN_vkGetPhysicalDeviceFormatProperties>(
++       instance_data->vtable.GetInstanceProcAddr(instance_data->instance,"vkGetPhysicalDeviceFormatProperties"));
++   VkFormatProperties format{};
++   if (get_format) get_format(device_data->physical_device,createInfo.imageFormat,&format);
++   const auto needed=VK_FORMAT_FEATURE_BLIT_SRC_BIT|VK_FORMAT_FEATURE_BLIT_DST_BIT|VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT|VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT;
++   const bool conventional=createInfo.presentMode!=VK_PRESENT_MODE_SHARED_DEMAND_REFRESH_KHR && createInfo.presentMode!=VK_PRESENT_MODE_SHARED_CONTINUOUS_REFRESH_KHR;
++   const bool caps_valid=get_caps && get_caps(device_data->physical_device,createInfo.surface,&capabilities)==VK_SUCCESS;
++   if ((sdr || hdr) && conventional && caps_valid
++       && (capabilities.supportedUsageFlags&VK_IMAGE_USAGE_TRANSFER_SRC_BIT)
++       && (format.optimalTilingFeatures&needed)==needed) {
++       createInfo.imageUsage|=VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
++       blur_supported=true;
++   }
+    VkResult result = device_data->vtable.CreateSwapchainKHR(device, &createInfo, pAllocator, pSwapchain);
+    if (result != VK_SUCCESS) return result;
+    struct swapchain_data *swapchain_data = new_swapchain_data(*pSwapchain, device_data);
+    setup_swapchain_data(swapchain_data, pCreateInfo);
++   swapchain_data->blur_supported=blur_supported && swapchain_data->images.size()<32;
++   swapchain_data->blur_colorspace=createInfo.imageColorSpace;
++   swapchain_data->blur_surface_usage=capabilities.supportedUsageFlags;
++   swapchain_data->blur_format_features=format.optimalTilingFeatures;
+ 
+    const VkPhysicalDeviceProperties& prop = device_data->properties;
+    swapchain_data->sw_stats.version_vk.major = VK_VERSION_MAJOR(prop.apiVersion);

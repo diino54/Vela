@@ -1,0 +1,10 @@
+{
+  "upstream_revision": "a37b007e8018738270c9282c3a53b0ed7e786bcf",
+  "patch": "Vela background patch v15 (separable blur)",
+  "platform": "Fedora 44 x86_64",
+  "sha256": {
+    "libMangoHud.so": "d952edfc9d34eadbd2193f5ab6ffc21e4d96818454316cdf0b0a6c5558f45ba6",
+    "libMangoHud_opengl.so": "3e0cb5f298aad1e46b3e70d7606682f9f11160aa08ecc634efbb2c0f890586ac",
+    "libMangoHud_shim.so": "41ac0d3b1c02615eed186d9383c6a583d0469d56321c84f302c828a09aac7717"
+  }
+}

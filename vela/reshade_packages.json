@@ -1,0 +1,1303 @@
+[
+ {
+  "key": "standard",
+  "name": "Standard effects",
+  "author": "crosire",
+  "description": "A small set of utility effects (DisplayDepth, UIMask, ...)",
+  "repository": "crosire/reshade-shaders",
+  "commit": "fd0022170615ce0d8162d219bff07232fa6dd84f",
+  "categories": [
+   "All-round"
+  ],
+  "requires": [],
+  "deny": [],
+  "effects": [
+   "Daltonize",
+   "Deband",
+   "DisplayDepth",
+   "LUT",
+   "UIMask"
+  ],
+  "size": 133300
+ },
+ {
+  "key": "sweetfx",
+  "name": "SweetFX",
+  "author": "CeeJay.dk",
+  "description": "The original SweetFX shader collection (LumaSharpen, SMAA, ...)",
+  "repository": "CeeJayDK/SweetFX",
+  "commit": "93ddf39b357f5da534ed6d34ba4ec8cc7dcfa361",
+  "categories": [
+   "All-round",
+   "Color",
+   "Image quality"
+  ],
+  "requires": [],
+  "deny": [
+   "Template.fx"
+  ],
+  "effects": [
+   "ASCII",
+   "Border",
+   "Cartoon",
+   "CAS",
+   "ChromaticAberration",
+   "ColorMatrix",
+   "Compare",
+   "CRT",
+   "Curves",
+   "DPX",
+   "FakeHDR",
+   "FilmGrain",
+   "FXAA",
+   "Layer",
+   "Levels",
+   "LiftGammaGain",
+   "LumaSharpen",
+   "Monochrome",
+   "Nostalgia",
+   "Sepia",
+   "SMAA",
+   "Splitscreen",
+   "Technicolor",
+   "Technicolor2",
+   "Tonemap",
+   "Vibrance",
+   "Vignette"
+  ],
+  "size": 313245
+ },
+ {
+  "key": "legacy",
+  "name": "Legacy effects",
+  "author": "crosire",
+  "description": "Effects known from previous ReShade versions (AmbientLight, ...)",
+  "repository": "crosire/reshade-shaders",
+  "commit": "bcb5ba54199f4455026dd8ba66dc1b74461d3152",
+  "categories": [
+   "All-round",
+   "Image quality"
+  ],
+  "requires": [],
+  "deny": [],
+  "effects": [
+   "AdaptiveSharpen",
+   "AmbientLight",
+   "Bloom",
+   "Colourfulness",
+   "Denoise",
+   "DOF",
+   "FakeMotionBlur",
+   "FilmGrain2",
+   "FilmicPass",
+   "FineSharp",
+   "GaussianBlur",
+   "Glitch",
+   "HighPassSharpen",
+   "HQ4X",
+   "HSLShift",
+   "LevelsPlus",
+   "LightDoF",
+   "MagicBloom",
+   "NightVision",
+   "ReflectiveBumpMapping"
+  ],
+  "size": 8713784
+ },
+ {
+  "key": "otisfx",
+  "name": "OtisFX",
+  "author": "Otis_Inf",
+  "description": "A set of effects for virtual photographers (Cinematic DOF, ...)",
+  "repository": "FransBouma/OtisFX",
+  "commit": "193aa0bf07ee82fbd5f142b5b813b19c5d169745",
+  "categories": [
+   "Photography"
+  ],
+  "requires": [],
+  "deny": [],
+  "effects": [
+   "AdaptiveFog",
+   "CinematicDOF",
+   "DepthDarkness",
+   "DepthHaze",
+   "DirectionalDepthBlur",
+   "Emphasize",
+   "GoldenRatio",
+   "Heightfog",
+   "MagicBorder",
+   "MultiLUT",
+   "PandaFX"
+  ],
+  "size": 7927042
+ },
+ {
+  "key": "depth3d",
+  "name": "Depth3D",
+  "author": "BlueSkyDefender",
+  "description": "Depth-based stereoscopic effect for enhanced depth perception and immersion across 2D displays, 3D hardware, and VR.",
+  "repository": "BlueSkyDefender/Depth3D",
+  "commit": "faf88d9423ba764ac356e088e0ec79b439246efd",
+  "categories": [
+   "3D & VR"
+  ],
+  "requires": [],
+  "deny": [],
+  "effects": [
+   "SuperDepth3D"
+  ],
+  "size": 2713639
+ },
+ {
+  "key": "fxshaders",
+  "name": "FXShaders",
+  "author": "luluco250",
+  "description": "Various bloom effects, Flashlight, ...",
+  "repository": "luluco250/FXShaders",
+  "commit": "76365e35c48e30170985ca371e67d8daf8eb9a98",
+  "categories": [
+   "All-round",
+   "Lighting",
+   "Color"
+  ],
+  "requires": [],
+  "deny": [
+   "GrainSpread.fx"
+  ],
+  "effects": [
+   "AdaptiveTonemapper",
+   "ArcaneBloom",
+   "ArtisticVignette",
+   "AspectRatioSuite",
+   "Checkerboard",
+   "ColorLab",
+   "CRT_Lottes",
+   "CRT_Yee64",
+   "CRT_Yeetron",
+   "Cursor",
+   "DepthAlpha",
+   "Dither",
+   "Flashlight",
+   "FlexibleCA",
+   "FocalDOF",
+   "FramerateLimiter",
+   "HexLensFlare",
+   "LiquidLens",
+   "MagicHDR",
+   "MBMB",
+   "MinimalColorGrading",
+   "MultiFX",
+   "NeoBloom",
+   "NormalMap",
+   "Overlay",
+   "PiecewiseFilmicTonemap",
+   "Pong",
+   "RetroFog",
+   "SCurve",
+   "Sketch",
+   "TrackingRays",
+   "UnrealLens",
+   "Unsharp",
+   "VirtualResolution",
+   "WhitepointFixer"
+  ],
+  "size": 5763272
+ },
+ {
+  "key": "daodan",
+  "name": "reshade-shaders",
+  "author": "Daodan",
+  "description": "Comic, ColorIsolation, Composition, ...",
+  "repository": "Daodan317081/reshade-shaders",
+  "commit": "f01ddb6f3dce6a8fb75ffb9fee878a1489edfc16",
+  "categories": [
+   "Stylized",
+   "Color"
+  ],
+  "requires": [],
+  "deny": [
+   "HotsamplingHelper.fx",
+   "AdaptiveTint.fx",
+   "ColorIsolation2.fx",
+   "Composition.fx",
+   "Stats.fx",
+   "Template.fx"
+  ],
+  "effects": [
+   "AspectRatioComposition",
+   "ColorfulPoster",
+   "ColorIsolation",
+   "Comic",
+   "DrawOverlay",
+   "MeshEdges",
+   "MultiTonePoster",
+   "RemoveTint",
+   "RetroTint"
+  ],
+  "size": 102059
+ },
+ {
+  "key": "brussell",
+  "name": "Shaders",
+  "author": "brussell",
+  "description": "EyeAdaption, UIDetect, ...",
+  "repository": "brussell1/Shaders",
+  "commit": "3869218ea004d4d7d5c596fbb6179e2d38c0cc55",
+  "categories": [
+   "Lighting"
+  ],
+  "requires": [],
+  "deny": [],
+  "effects": [
+   "AreaCopy",
+   "AreaDiscard",
+   "EyeAdaption",
+   "UIDetect"
+  ],
+  "size": 42854
+ },
+ {
+  "key": "fubax",
+  "name": "fubax-shaders",
+  "author": "Fubaxiusz",
+  "description": "PerfectPerspective, Chromakey, FilmicAnamorphicSharpen, ...",
+  "repository": "Fubaxiusz/fubax-shaders",
+  "commit": "d902cc2e8216f10801019b02b09f7bd55449fd79",
+  "categories": [
+   "Photography",
+   "Image quality"
+  ],
+  "requires": [],
+  "deny": [],
+  "effects": [
+   "AspectRatio",
+   "BeforeAfter",
+   "Chromakey",
+   "ContrastSharpening",
+   "CurvedMonitor",
+   "FilmicAnamorphSharpen",
+   "FilmicSharpen",
+   "Flipbook",
+   "Image",
+   "Interlaced",
+   "LensDistort",
+   "Letterbox",
+   "LUTTools",
+   "MonitorGamma",
+   "PerfectPerspective_Cinema",
+   "PerfectPerspective_Dual",
+   "PerfectPerspective_Fisheye",
+   "Prism",
+   "SimpleGrain",
+   "SunsetFilter",
+   "TiltShift",
+   "TripleMonitor",
+   "Vectorscope",
+   "Waveform",
+   "ZebraLines"
+  ],
+  "size": 3701606
+ },
+ {
+  "key": "quint",
+  "name": "qUINT",
+  "author": "Marty McFly",
+  "description": "The qUINT shader framework (MXAO, Lightroom, ...)",
+  "repository": "martymcmodding/qUINT",
+  "commit": "98fed77b26669202027f575a6d8f590426c21ebd",
+  "categories": [
+   "All-round",
+   "Lighting"
+  ],
+  "requires": [],
+  "deny": [],
+  "effects": [
+   "qUINT_bloom",
+   "qUINT_deband",
+   "qUINT_dof",
+   "qUINT_lightroom",
+   "qUINT_mxao",
+   "qUINT_sharp",
+   "qUINT_ssr"
+  ],
+  "size": 131864
+ },
+ {
+  "key": "alucarddh",
+  "name": "dh-reshade-shaders",
+  "author": "AlucardDH",
+  "description": "Anime, Undither, Uniformity correction, ...",
+  "repository": "AlucardDH/dh-reshade-shaders",
+  "commit": "0783b8fde77df48412d79070be7de4bc3743b898",
+  "categories": [
+   "Lighting",
+   "Stylized"
+  ],
+  "requires": [],
+  "deny": [],
+  "effects": [
+   "dh_ahoh",
+   "dh_ambient_remove",
+   "dh_anime",
+   "dh_canvas",
+   "dh_Lain",
+   "dh_pastel_bug",
+   "dh_sync",
+   "dh_uber_mask",
+   "dh_uber_motion",
+   "dh_uber_rt",
+   "DH_UI_TextDetect",
+   "dh_undither",
+   "dh_uniformity_correction"
+  ],
+  "size": 4484488
+ },
+ {
+  "key": "warpfx",
+  "name": "Warp-FX",
+  "author": "Radegast",
+  "description": "Fun effects like Swirl, TinyPlanet, ZigZag, ...",
+  "repository": "Radegast-FFXIV/Warp-FX",
+  "commit": "ceb4cfe48b688126b891920259fe11745dd0ac32",
+  "categories": [
+   "Stylized"
+  ],
+  "requires": [],
+  "deny": [],
+  "effects": [
+   "BulgePinch",
+   "Drunk",
+   "RadialSlitScan",
+   "Ripple",
+   "SlitScan",
+   "SplicedRadials",
+   "Swirl",
+   "TinyPlanet",
+   "Wave",
+   "ZigZag"
+  ],
+  "size": 56959
+ },
+ {
+  "key": "prod80",
+  "name": "Color effects",
+  "author": "prod80",
+  "description": "An extensive collection of color and contrast manipulation effects",
+  "repository": "prod80/prod80-ReShade-Repository",
+  "commit": "1c2ed5b093b03c558bfa6aea45c2087052e99554",
+  "categories": [
+   "Color"
+  ],
+  "requires": [],
+  "deny": [],
+  "effects": [
+   "PD80_01_Color_Gamut",
+   "PD80_01A_RT_Correct_Contrast",
+   "PD80_01B_RT_Correct_Color",
+   "PD80_02_Bloom",
+   "PD80_02_Bonus_LUT_pack",
+   "PD80_02_Cinetools_LUT",
+   "PD80_02_LUT_Creator",
+   "PD80_03_Color_Space_Curves",
+   "PD80_03_Curved_Levels",
+   "PD80_03_Filmic_Adaptation",
+   "PD80_03_Levels",
+   "PD80_03_Shadows_Midtones_Highlights",
+   "PD80_04_BlacknWhite",
+   "PD80_04_Color_Balance",
+   "PD80_04_Color_Gradients",
+   "PD80_04_Color_Isolation",
+   "PD80_04_Color_Temperature",
+   "PD80_04_Contrast_Brightness_Saturation",
+   "PD80_04_Magical_Rectangle",
+   "PD80_04_Saturation_Limit",
+   "PD80_04_Selective_Color",
+   "PD80_04_Selective_Color_v2",
+   "PD80_04_Technicolor",
+   "PD80_05_Sharpening",
+   "PD80_06_Chromatic_Aberration",
+   "PD80_06_Depth_Slicer",
+   "PD80_06_Film_Grain",
+   "PD80_06_Luma_Fade",
+   "PD80_06_Posterize_Pixelate"
+  ],
+  "size": 20161329
+ },
+ {
+  "key": "corgifx",
+  "name": "CorgiFX",
+  "author": "originalnicodr",
+  "description": "CanvasFog, CanvasMask, StageDepthPlus, ...",
+  "repository": "originalnicodr/CorgiFX",
+  "commit": "c4cfbf9dd37f41bdd776688b6cc4c8157ce8e5c0",
+  "categories": [
+   "Photography"
+  ],
+  "requires": [],
+  "deny": [
+   "StageDepthPlus_WithDepthBufferMod.fx"
+  ],
+  "effects": [
+   "AspectRatioMultiGrid",
+   "CanvasFog",
+   "CanvasMask",
+   "ColorMask",
+   "Flip",
+   "FreezeShot",
+   "MagnifyingGlass",
+   "StageDepthPlus"
+  ],
+  "size": 346804
+ },
+ {
+  "key": "insane",
+  "name": "Insane-Shaders",
+  "author": "Lord of Lunacy",
+  "description": "A collection of adaptive image enhancements and filters (CMAA, Oilify, ReVeil, ...)",
+  "repository": "LordOfLunacy/Insane-Shaders",
+  "commit": "19397d503e2fbf1ad2cbedb35fbf2ee84a32e3ec",
+  "categories": [
+   "Image quality",
+   "Stylized"
+  ],
+  "requires": [],
+  "deny": [],
+  "effects": [
+   "Bessel_Bloom",
+   "BilateralComic",
+   "BilateralCS",
+   "CMAA_2",
+   "ContrastStretch",
+   "DeepFry",
+   "Dehaze",
+   "GaussianBlurCS",
+   "Halftone",
+   "LocalContrastCS",
+   "Mouse",
+   "Oilify",
+   "ReVeil",
+   "SharpContrast",
+   "UIMaskCreator",
+   "VRS_Map"
+  ],
+  "size": 401986
+ },
+ {
+  "key": "cobrafx",
+  "name": "CobraFX",
+  "author": "SirCobra",
+  "description": "Shaders designed for in-game photography",
+  "repository": "LordKobra/CobraFX",
+  "commit": "bf9295a7bb8ad1bc375aefc83ea447536b322e9a",
+  "categories": [
+   "Photography"
+  ],
+  "requires": [],
+  "deny": [
+   "LongExposure.fx"
+  ],
+  "effects": [
+   "CobraMask",
+   "ColorSort_CS",
+   "Droste",
+   "Frequency_CS",
+   "Gravity",
+   "Gravity_CS",
+   "Greyscale",
+   "RealLongExposure"
+  ],
+  "size": 5657380
+ },
+ {
+  "key": "astrayfx",
+  "name": "AstrayFX",
+  "author": "BlueSkyDefender",
+  "description": "Effects that strayed away from the Depth3D repository",
+  "repository": "BlueSkyDefender/AstrayFX",
+  "commit": "59bae8b33e34f37a8e521e666864085ccbf08535",
+  "categories": [
+   "Lighting",
+   "Image quality"
+  ],
+  "requires": [],
+  "deny": [
+   "Limbo_Mod.fx",
+   "SnowScape.fx"
+  ],
+  "effects": [
+   "BloomingHDR",
+   "Clarity",
+   "Depth_Cues",
+   "DLAA_Plus",
+   "Flair",
+   "GloomAO",
+   "NFAA",
+   "RadiantGI",
+   "Smart_Sharp",
+   "Temporal_AA",
+   "Trails"
+  ],
+  "size": 312830
+ },
+ {
+  "key": "crtroyale",
+  "name": "CRT-Royale-ReShade",
+  "author": "akgunter",
+  "description": "A port of CRT-Royale from Libretro to ReShade",
+  "repository": "akgunter/crt-royale-reshade",
+  "commit": "7ca7f7cbb7e7d016ca1756d0855879c3b7d0cc05",
+  "categories": [
+   "Retro"
+  ],
+  "requires": [],
+  "deny": [],
+  "effects": [
+   "crt-royale"
+  ],
+  "size": 518105
+ },
+ {
+  "key": "rsretroarch",
+  "name": "RSRetroArch",
+  "author": "Matsilagi",
+  "description": "(Curated) repository of RetroArch and retro-related effects",
+  "repository": "Matsilagi/RSRetroArch",
+  "commit": "73dc21fcc9f1e1d6e4bf0f1c5c95b882078d474d",
+  "categories": [
+   "Retro"
+  ],
+  "requires": [],
+  "deny": [
+   "ArtifactColors.fx",
+   "lcd-grid.fx",
+   "MAMEPostProc.fx",
+   "NTSCCustom.fx",
+   "NTSC_XOT.fx",
+   "R57_PAL_NEW.fx",
+   "sgenpt-mix.fx",
+   "Technicolor.fx"
+  ],
+  "effects": [
+   "3DFX",
+   "BasicCRT",
+   "Cathode",
+   "Chromaticity",
+   "ChromaticitySimplified",
+   "cmyk_halftone_dot",
+   "ColorMAME",
+   "CoolRetroTerminal",
+   "CRT-Frutbunn",
+   "crt-nes-mini",
+   "CRT-NewPixie",
+   "CRT-Yee64",
+   "CRT-Yeetron",
+   "CRTAperture",
+   "CRTCaligari",
+   "CRTcgwg",
+   "CRTCX",
+   "CRTEasymode",
+   "CRTFakeLottes",
+   "CRTGeom",
+   "CRTHyllian",
+   "CRTKurg",
+   "CRTLottes",
+   "CRTLottes2",
+   "CRTPi",
+   "CRTPotatoCool",
+   "CRTPotatoWarm",
+   "CRTRefresh",
+   "CRTSim",
+   "Deconverge",
+   "Defocus",
+   "DOSGame",
+   "EGAfilter",
+   "GTU",
+   "ImageAdjustment",
+   "JPEG",
+   "LeiFX_OA",
+   "MattiasCRT",
+   "MCAmber",
+   "MCGreen",
+   "MCOrange",
+   "mdapt",
+   "MetaCRT",
+   "MMJCelShader",
+   "N64_3Point",
+   "nGlide_3DFX",
+   "ntsc",
+   "NTSC_RetroArch",
+   "NTSC_RetroArch_NoScanlines",
+   "PAL",
+   "Phosphor",
+   "PowerVR2",
+   "R57_PAL",
+   "RetroCRT",
+   "RGBLCD",
+   "scanlines-abs",
+   "scanlines-fract",
+   "TVCRTPixels",
+   "VHS",
+   "VHS_RA",
+   "vt220",
+   "vt220_frame",
+   "vt220_night",
+   "zfast_crt"
+  ],
+  "size": 1389138
+ },
+ {
+  "key": "vrtoolkit",
+  "name": "VRToolkit",
+  "author": "retroluxfilm",
+  "description": "Modular shader to enhance you HMD clarity & sharpness with minimal performance impact",
+  "repository": "retroluxfilm/reshade-vrtoolkit",
+  "commit": "4b62eb19623b6926040d5c17bb0ea9e9b9918c95",
+  "categories": [
+   "3D & VR"
+  ],
+  "requires": [],
+  "deny": [],
+  "effects": [
+   "VRToolkit"
+  ],
+  "size": 179609
+ },
+ {
+  "key": "fgfx",
+  "name": "FGFX",
+  "author": "AlexTuduran",
+  "description": "Large Scale Perceptual Obscurance and Irradiance, ...",
+  "repository": "AlexTuduran/FGFX",
+  "commit": "dc5c60e6a2928983277fde979d255dea5b92bb84",
+  "categories": [
+   "Lighting"
+  ],
+  "requires": [],
+  "deny": [],
+  "effects": [
+   "FGFXEnergyConservativeFilmGrain",
+   "FGFXFastCascadedSeparableBlur16X",
+   "FGFXLargeScalePerceptualObscuranceIrradiance"
+  ],
+  "size": 80751
+ },
+ {
+  "key": "cshade",
+  "name": "CShade",
+  "author": "papadanku",
+  "description": "Image and video processing shaders (convolutions, optical flow, ...)",
+  "repository": "papadanku/CShade",
+  "commit": "8bcb2d8d779a0e42c7becf1ab3b2c170109f0540",
+  "categories": [
+   "Image quality"
+  ],
+  "requires": [],
+  "deny": [],
+  "effects": [
+   "cAutoExposure",
+   "cBloom",
+   "cBlurH",
+   "cBlurV",
+   "cCAS",
+   "cCheckerBoard",
+   "cDLAA",
+   "cDots",
+   "cEnsor",
+   "cFlow",
+   "cFXAA",
+   "cGhost",
+   "cLayer",
+   "cLens",
+   "cLetterBox",
+   "cLipse",
+   "cMotionBlur",
+   "cMotionStabilization",
+   "cNoiseBlur",
+   "cNormalize",
+   "cQuantize",
+   "cRCAS",
+   "cShares",
+   "cSolidColor",
+   "cSpace",
+   "cThreshold",
+   "cTransform",
+   "kContour",
+   "kDatamosh",
+   "kMirror"
+  ],
+  "size": 440145
+ },
+ {
+  "key": "lilium",
+  "name": "ReShade_HDR_shaders",
+  "author": "Lilium",
+  "description": "Democratisation of HDR analysis and other HDR things",
+  "repository": "EndlesslyFlowering/ReShade_HDR_shaders",
+  "commit": "b1ada21b27666aa0703c6f9b9d83c389e92063a1",
+  "categories": [
+   "HDR"
+  ],
+  "requires": [],
+  "deny": [],
+  "effects": [
+   "lilium__blue_noise_dithering",
+   "lilium__cas_hdr",
+   "lilium__filmgrain",
+   "lilium__hdr_and_sdr_analysis",
+   "lilium__hdr_black_floor_fix",
+   "lilium__hdr_brightness_adjustment",
+   "lilium__inverse_tone_mapping",
+   "lilium__map_sdr_into_hdr",
+   "lilium__rcas_hdr",
+   "lilium__sdr_trc_fix",
+   "lilium__test_pattern_generator",
+   "lilium__tone_mapping"
+  ],
+  "size": 829382
+ },
+ {
+  "key": "immerse",
+  "name": "iMMERSE",
+  "author": "Marty McFly",
+  "description": "Marty's Mods Epic ReShade Effects (successor to qUINT)",
+  "repository": "martymcmodding/iMMERSE",
+  "commit": "f57d3afa1ebe5d1fd6152d4f6fb9a2e75bd1d1cb",
+  "categories": [
+   "Lighting",
+   "Image quality"
+  ],
+  "requires": [],
+  "deny": [],
+  "effects": [
+   "MartysMods_FILMGRAIN",
+   "MartysMods_LAUNCHPAD",
+   "MartysMods_MXAO",
+   "MartysMods_SHARPEN",
+   "MartysMods_SMAA",
+   "MartysMods_SOLARIS"
+  ],
+  "size": 1261956
+ },
+ {
+  "key": "vort",
+  "name": "vort_Shaders",
+  "author": "vortigern11",
+  "description": "Shaders made by Vortigern",
+  "repository": "vortigern11/vort_Shaders",
+  "commit": "b410b9f0c0fbb83c8cb42164aaf1655fab386f4a",
+  "categories": [
+   "All-round"
+  ],
+  "requires": [],
+  "deny": [],
+  "effects": [
+   "vort_Motion",
+   "vort_Static"
+  ],
+  "size": 4342262
+ },
+ {
+  "key": "bxshade",
+  "name": "BX-Shade",
+  "author": "BarricadeMKXX",
+  "description": "Some ReShade shaders made by BarricadeMKXX",
+  "repository": "liuxd17thu/BX-Shade",
+  "commit": "f012a325db7a892194b6465b4ea64e32879af722",
+  "categories": [
+   "Color"
+  ],
+  "requires": [],
+  "deny": [
+   "BX_XIV_ChromakeyPlus.fx"
+  ],
+  "effects": [
+   "BX_CurveTool",
+   "BX_GradientMapII",
+   "BX_XChannelCurve",
+   "CubeLUT1D",
+   "CubeLUT3D"
+  ],
+  "size": 1081773
+ },
+ {
+  "key": "shaderdeck",
+  "name": "SHADERDECK",
+  "author": "TreyM",
+  "description": "Film emulation and various other effects",
+  "repository": "IAmTreyM/SHADERDECK",
+  "commit": "0a5eb37b1881c25f30c938c8b3f07a44406fff60",
+  "categories": [
+   "Color"
+  ],
+  "requires": [],
+  "deny": [],
+  "effects": [
+   "ATMOSPHERE",
+   "FILMDECK",
+   "FSR1_2X"
+  ],
+  "size": 3988062
+ },
+ {
+  "key": "meteor",
+  "name": "METEOR",
+  "author": "Marty McFly",
+  "description": "Marty's Extra Effects for ReShade",
+  "repository": "martymcmodding/METEOR",
+  "commit": "d5f372384823b0c518f0480a611b1699c6836dda",
+  "categories": [
+   "Photography",
+   "Image quality"
+  ],
+  "requires": [],
+  "deny": [],
+  "effects": [
+   "MartysMods_CHROMATICABERRATION",
+   "MartysMods_FLOYDSTEINBERG",
+   "MartysMods_HALFTONE",
+   "MartysMods_LOCALLAPLACIAN",
+   "MartysMods_LONGEXPOSURE",
+   "MartysMods_NVSHARPEN",
+   "MartysMods_SCENEWEAVER",
+   "MartysMods_TODDYHANCER"
+  ],
+  "size": 210702
+ },
+ {
+  "key": "annreshade",
+  "name": "Ann-ReShade",
+  "author": "Anastasia Bouwsma",
+  "description": "Shaders made for interesting visual effects by Anastasia (requires CShade effects)",
+  "repository": "AnastasiaGals/Ann-ReShade",
+  "commit": "4aa95ee758ea0b984da93fe72788343b36a3e9b8",
+  "categories": [
+   "Stylized"
+  ],
+  "requires": [
+   "cshade"
+  ],
+  "deny": [],
+  "effects": [
+   "BAYER",
+   "CMYK",
+   "DINN - BASE",
+   "DINN - DIFF",
+   "DINN - GAUSS",
+   "PixelShifter"
+  ],
+  "size": 162295
+ },
+ {
+  "key": "autohdr",
+  "name": "AdvancedAutoHDR",
+  "author": "Pumbo",
+  "description": "Heavily customizable AutoHDR and HDR tonemapping helpers (to be used in games outputting in HDR)",
+  "repository": "Filoppi/PumboAutoHDR",
+  "commit": "915ae162c7dc134a1835355507e2bf0a3fc2bd4e",
+  "categories": [
+   "HDR"
+  ],
+  "requires": [],
+  "deny": [],
+  "effects": [
+   "AdvancedAutoHDR",
+   "ConvertColorSpace"
+  ],
+  "size": 44632
+ },
+ {
+  "key": "zenteonfx",
+  "name": "ZenteonFX Shaders",
+  "author": "Zenteon",
+  "description": "ZenteonFX is the much higher quality successor to QuarkFX and ZN_FX.",
+  "repository": "Zenteon/ZenteonFX",
+  "commit": "9fe75bdbaddc84ea5aab5d58fee83a2b9659f771",
+  "categories": [
+   "Lighting"
+  ],
+  "requires": [],
+  "deny": [],
+  "effects": [
+   "BETA_ZenRCAO",
+   "Zenteon_ATA",
+   "Zenteon_FilmGrain",
+   "Zenteon_Framework",
+   "Zenteon_LocalContrast",
+   "Zenteon_Motion",
+   "Zenteon_PaletteMap",
+   "Zenteon_Sharpen",
+   "Zenteon_SSAO_History",
+   "Zenteon_TurboGI",
+   "Zenteon_XenonBloom"
+  ],
+  "size": 7336279
+ },
+ {
+  "key": "gshade",
+  "name": "GShade-Shaders",
+  "author": "Marot",
+  "description": "A hodgepodge collection of original and legacy shaders maintained on behalf of the GShade project.",
+  "repository": "Mortalitas/GShade-Shaders",
+  "commit": "99abfa46d4b2ccd3810f7c09ccd776974eead9bc",
+  "categories": [
+   "All-round",
+   "Stylized"
+  ],
+  "requires": [],
+  "deny": [],
+  "effects": [
+   "4xBRZ",
+   "AdaptiveColorGrading",
+   "Bumpmapping",
+   "CA",
+   "CathodeRayTube",
+   "Censor",
+   "CEOG",
+   "ChromaSubSampling",
+   "Clarity2",
+   "ColorInversion",
+   "ColorMod",
+   "ColorToAlpha",
+   "ColShift",
+   "Composition",
+   "CrossProcess",
+   "CRTGeomMOD",
+   "Deblur",
+   "DepthSharpen",
+   "DepthSharpenStaticDof",
+   "DisplayMod",
+   "DropShadow",
+   "Emboss",
+   "ExtendedLevels",
+   "FastSharpen",
+   "Fisheye Horizontal",
+   "Fisheye Vertical",
+   "GAUSSIAN",
+   "GaussianBloom",
+   "GlobalAlpha",
+   "GuestCRT",
+   "Halation",
+   "HueFX",
+   "ImageSharpening",
+   "Interlacing",
+   "KeepUI",
+   "LevelIO",
+   "LightPersistance",
+   "LocalContrast",
+   "LumaLines",
+   "MaskGlowAdvanced",
+   "MotionFocus",
+   "OrtonBloom",
+   "PatternShading",
+   "Pirate_Bloom",
+   "Pirate_Depth_DOF",
+   "Pirate_Depth_GI",
+   "Pirate_FXAA",
+   "PPFX_Bloom",
+   "PPFX_Godrays",
+   "PPFX_SSDO",
+   "Reinhard",
+   "RetroTV",
+   "SimpleBloom",
+   "SkySave",
+   "SmartDeNoise",
+   "SmartNoise",
+   "Spotlight",
+   "StageDepth",
+   "SurfaceBlur",
+   "ThreeColorGradient",
+   "VerticalPreviewer",
+   "VHSPro",
+   "WatchDogs",
+   "WinUaeMaskGlow"
+  ],
+  "size": 828078
+ },
+ {
+  "key": "pthofx",
+  "name": "Ptho-FX",
+  "author": "PthoEastCoast",
+  "description": "Downsample shader, emulates downsampling to a lower resolution for greater image quality and anti-aliasing.",
+  "repository": "PthoEastCoast/Ptho-FX",
+  "commit": "b82b9551cc44d8682c43bbf71fdeced3645e1b28",
+  "categories": [
+   "Image quality"
+  ],
+  "requires": [],
+  "deny": [],
+  "effects": [
+   "DownsampleSSAA"
+  ],
+  "size": 5644
+ },
+ {
+  "key": "potatofx",
+  "name": "potatoFX",
+  "author": "PotatoFury",
+  "description": "A collection of HDR compatible reshade shaders.",
+  "repository": "GimleLarpes/potatoFX",
+  "commit": "f55a022121688ce9e0d4534f676f1300f14dcb90",
+  "categories": [
+   "HDR",
+   "Color"
+  ],
+  "requires": [],
+  "deny": [],
+  "effects": [
+   "pCamera",
+   "pColorNoise",
+   "pColors",
+   "pPalettePosterize"
+  ],
+  "size": 1200846
+ },
+ {
+  "key": "anagrama",
+  "name": "The Anagrama Collection",
+  "author": "nullfractal",
+  "description": "Programs for ReShade with a focus on cinematic style.",
+  "repository": "nullfrctl/reshade-shaders",
+  "commit": "3291901b39693b310fa4bf286dcc4e0495759021",
+  "categories": [
+   "Photography"
+  ],
+  "requires": [],
+  "deny": [],
+  "effects": [
+   "anamorpho",
+   "blur",
+   "hyperblur"
+  ],
+  "size": 286485
+ },
+ {
+  "key": "simplehdr",
+  "name": "Reshade Simple HDR Shaders",
+  "author": "MaxG3D",
+  "description": "Reshade HDR-Compatible shaders that focus on eye-candy effects and basic adjustments",
+  "repository": "MaxG2D/ReshadeSimpleHDRShaders",
+  "commit": "c65253488d323a849f52c9495c197823b5c590f5",
+  "categories": [
+   "HDR"
+  ],
+  "requires": [],
+  "deny": [],
+  "effects": [
+   "HDRBloom",
+   "HDRMotionBlur",
+   "HDRSaturation"
+  ],
+  "size": 73419
+ },
+ {
+  "key": "barbatos",
+  "name": "reshade-shaders",
+  "author": "Barbatos",
+  "description": "ReShade shaders for visual enhancements, including anti-aliasing, ambient occlusion, global illumination, bloom, color grading, and other post-processing effects.",
+  "repository": "BarbatosBachiko/Reshade-Shaders",
+  "commit": "1adf127d81fc0fdb9941bfb32a93fb46cc594770",
+  "categories": [
+   "Lighting",
+   "Image quality"
+  ],
+  "requires": [],
+  "deny": [],
+  "effects": [
+   "BaBa_Deband",
+   "BaBa_DLAA-T",
+   "BaBa_FakeHDR",
+   "BaBa_Flow",
+   "BaBa_Flow_Lite",
+   "BaBa_GI",
+   "BaBa_Launcher",
+   "BaBa_MiAO",
+   "BaBa_NeoSSAO",
+   "BaBa_Outline",
+   "BaBa_PHDR",
+   "BaBa_Sharpen_Neural",
+   "BaBa_Sharpen_NIS",
+   "BaBa_Sharpen_Residual",
+   "BaBa_SSR",
+   "BaBa_SSR_Lite",
+   "BaBa_VividTone",
+   "BaBa_XeGTAO"
+  ],
+  "size": 5545000
+ },
+ {
+  "key": "smolbbsoop",
+  "name": "smolbbsoopshaders",
+  "author": "smolbbsoop",
+  "description": "A collection of personal shaders with various uses (RadialBlur, HDR to SDR)",
+  "repository": "smolbbsoop/smolbbsoopshaders",
+  "commit": "0237ff4f268e6c4495788ca1409cf38e2b63e589",
+  "categories": [
+   "HDR"
+  ],
+  "requires": [],
+  "deny": [],
+  "effects": [
+   "smolbbsoop_HDR_Converter",
+   "smolbbsoop_RadialBlur"
+  ],
+  "size": 19096
+ },
+ {
+  "key": "bfbfx",
+  "name": "BFBFX",
+  "author": "yaboi BFB",
+  "description": "Multiple effects to augment older titles' graphics by adding effect like RTGI and SSAO. Names are still from the original, very stupidly named repo. Depends on Zenteon Framework!",
+  "repository": "yplebedev/BFBFX",
+  "commit": "51bf5d91d4bdaef677e3a47c0e8e29cee95e510b",
+  "categories": [
+   "Lighting"
+  ],
+  "requires": [
+   "zenteonfx"
+  ],
+  "deny": [],
+  "effects": [
+   "AO",
+   "GI",
+   "ZenWork"
+  ],
+  "size": 1133625
+ },
+ {
+  "key": "rendepth",
+  "name": "Rendepth",
+  "author": "cybereality",
+  "description": "Stereoscopic 2D-to-3D Conversion",
+  "repository": "outmode/rendepth-reshade",
+  "commit": "8a6ba194093e6ff48d0c282f2f2e80957d9e9992",
+  "categories": [
+   "3D & VR"
+  ],
+  "requires": [],
+  "deny": [],
+  "effects": [
+   "Rendepth"
+  ],
+  "size": 21808
+ },
+ {
+  "key": "retroshaders",
+  "name": "Retro Shaders",
+  "author": "P0NYSLAYSTATION",
+  "description": "Crop, resize, upscale and dithering",
+  "repository": "P0NYSLAYSTATION/Scaling-Shaders",
+  "commit": "272ab2d1d481fe3ab6c80b0871e36e04b730c1fe",
+  "categories": [
+   "Retro"
+  ],
+  "requires": [],
+  "deny": [],
+  "effects": [
+   "PS1Dither",
+   "Resizer"
+  ],
+  "size": 13607
+ },
+ {
+  "key": "lumenitefx",
+  "name": "LumeniteFX",
+  "author": "umar-afzaal",
+  "description": "Lumenite ReShade Effects",
+  "repository": "umar-afzaal/LumeniteFX",
+  "commit": "d66d663231e62f05e7da8d5d0dabaea665b72564",
+  "categories": [
+   "Lighting"
+  ],
+  "requires": [],
+  "deny": [],
+  "effects": [
+   "lumenite_AnamorphicBloom",
+   "lumenite_Kernel",
+   "lumenite_LSAO",
+   "lumenite_LSGI",
+   "lumenite_PocketAO",
+   "lumenite_PocketMV",
+   "lumenite_SSSR",
+   "lumenite_TRAA"
+  ],
+  "size": 2011692
+ },
+ {
+  "key": "shades",
+  "name": "Shades",
+  "author": "JakobPCoder",
+  "description": "Currently only the TFAA.fx shader. Requires depth buffer and iMMERSE LAUNCHPAD.",
+  "repository": "JakobPCoder/Reshade-Shades",
+  "commit": "d5378b1e13d6f06cd5e2d8b4ec08105f7bba313c",
+  "categories": [
+   "Image quality"
+  ],
+  "requires": [
+   "immerse"
+  ],
+  "deny": [],
+  "effects": [
+   "shades_TFAA"
+  ],
+  "size": 67957
+ },
+ {
+  "key": "verfx",
+  "name": "verfx Shaders",
+  "author": "vertver",
+  "description": "Faithful NTSC and retro filters",
+  "repository": "vertver/verfx",
+  "commit": "8468c50db286454e38b04dae7a6d3c144e9fe434",
+  "categories": [
+   "Retro"
+  ],
+  "requires": [],
+  "deny": [],
+  "effects": [
+   "faithful_composite_decode",
+   "faithful_composite_encode",
+   "faithful_ntsc"
+  ],
+  "size": 21445
+ },
+ {
+  "key": "uniqfx",
+  "name": "UniqFX",
+  "author": "dwojtasik",
+  "description": "Shader collection for ReShade by dwojtasik (Conditional UI Mask, Demake, Depth Blur [DoF], FakeBumpMap)",
+  "repository": "dwojtasik/UniqFX",
+  "commit": "a957f17d876859ef513df2c0732a1d7e1d98eb6e",
+  "categories": [
+   "Stylized"
+  ],
+  "requires": [],
+  "deny": [],
+  "effects": [
+   "UniqFX_ConditionalUIMask",
+   "UniqFX_Demake",
+   "UniqFX_DepthBlur",
+   "UniqFX_FakeBumpMap"
+  ],
+  "size": 303689
+ },
+ {
+  "key": "azen",
+  "name": "Azen",
+  "author": "Zenteon",
+  "description": "Human made hobby project, various simple but polished shaders",
+  "repository": "Zenteon/Azen",
+  "commit": "9e5c45c0a6c51345a6d175fedaba94db1d5567cd",
+  "categories": [
+   "Stylized"
+  ],
+  "requires": [],
+  "deny": [],
+  "effects": [
+   "Azen_Digibloom",
+   "Azen_NostalgiaBait",
+   "Azen_Pixelize",
+   "Azen_PreCorrect"
+  ],
+  "size": 916644
+ }
+]
