@@ -135,11 +135,6 @@ python3 scripts/install.py --uninstall
 | [MangoHud native](native/README.md) | Patched native component |
 | [AGENTS.md](AGENTS.md) | Entry point for contributors and coding agents |
 
-## About
-
-This whole app is 100% vibe-coded with AI. I have no damn clue what's going on
-in the code, but it runs, it looks good and it does its job for me 👍
-
 ## License
 
 Vela is released under the [MIT License](LICENSE). The bundled MangoHud
