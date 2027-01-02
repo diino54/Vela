@@ -253,4 +253,8 @@ when the user expects the local app updated, use `python3 -B scripts/install.py`
 Explain restart requirements: Vela for installed Python code, games for native
 libraries. Installing Vela does not automatically replace game-local ReShade DLLs.
 Do not install into real games, modify Steam settings or replace system libraries
-as an incidental test. Do not commit, squash, force-push or publish unless requested.
+as an incidental test.
+
+Commit finished, checked work directly to `main` and push it; no feature branches or
+pull requests unless requested. A commit message is its title only: no description
+and no trailers. Do not squash, force-push or publish releases unless requested.
