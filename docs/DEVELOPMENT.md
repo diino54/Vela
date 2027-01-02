@@ -81,6 +81,8 @@ Never capture another application's desktop contents as a test shortcut.
 - Appearance edits preview only; explicit saves retain global/profile choice.
 - Closing, an exited game, a new game profile and an outside edit never drop or
   redirect unsaved edits.
+- A frame limit changes only the limiter in the preview, also while Vela's default look
+  has no file yet.
 - Config file watchers keep working after edits; game identity and symlinks
   remain protected.
 - Main/Additional font selection, no wheel changes, catalog filtering/paging,

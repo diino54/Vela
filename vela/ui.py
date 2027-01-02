@@ -851,7 +851,7 @@ class Window(QWidget):
             )
             if created:
                 self.follow_new_profile(target)
-            self.preview.update_options(fps, self.method.currentData(), self.show_hud.isChecked())
+            self.preview.set_limiter(fps, self.method.currentData(), self.show_hud.isChecked())
             self.pending = (
                 session.identity,
                 target,

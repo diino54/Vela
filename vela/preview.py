@@ -255,15 +255,22 @@ class Preview(QWidget):
         else:
             self.config.write_bytes(content)
 
-    def set_overlay(self, visible):
-        fps, method, _ = self.options
-        self.options = fps, method, visible
+    def set_limiter(self, fps, method, show_hud):
+        """Change only the limiter and visibility; the look shown stays as it is.
+
+        The loaded file cannot supply that look: Vela's default has no file yet.
+        """
+        self.options = fps, method, show_hud
         content = self.config.read_text() if self.config.exists() else ""
         updated = mangohud.managed_content(content, *self.options).encode()
         if self.config.exists():
             mangohud.replace_watched(self.config, updated)
         else:
             self.config.write_bytes(updated)
+
+    def set_overlay(self, visible):
+        fps, method, _ = self.options
+        self.set_limiter(fps, method, visible)
 
     def set_background(self, mode):
         """Switch the owned scene without restarting it or changing game profiles."""

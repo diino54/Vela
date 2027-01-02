@@ -119,6 +119,28 @@ with (
     assert w.preview.global_config == game.profile and not w.profile_switch.dirty()
     assert not w.profile_switch.changed_outside()
 
+    # A limit changes only the limiter: the preview keeps the look beside it, also
+    # Vela's proposed one on a first start, which no file holds yet.
+    for text, size in ((None, None), ("font_size=22\n", None), ("font_size=22\n", 32)):
+        w = fresh(text)
+        with patch.object(Preview, "pid", 305):
+            games[:] = [session(305, "python3", w.preview.config, True)]
+            w.refresh()
+            if size is not None:
+                edit(w, size)
+            before = mangohud.look_values(w.preview.config.read_text())
+            assert w.apply.isEnabled() and before["font_size"] == shown(w)
+            w.write(60)
+            assert limit_line(w.preview.config) == "fps_limit=60"
+            assert mangohud.look_values(w.preview.config.read_text()) == before
+            assert shared.exists() == (text is not None), "a limit wrote the global file"
+            w.show_hud.setChecked(False)
+            assert "no_display=1" in w.preview.config.read_text()
+            w.disable_limit()
+            content = w.preview.config.read_text()
+            assert limit_line(w.preview.config) == "fps_limit=0" and "no_display=1" in content
+            assert mangohud.look_values(content) == before
+
     # The game exits: its unsaved look is not loaded over or saved to another file.
     game.profile.write_text("font_size=24\n")
     w = fresh("font_size=22\n")

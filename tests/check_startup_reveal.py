@@ -16,14 +16,15 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from PySide6.QtCore import QSettings, Qt
-from PySide6.QtGui import QImage
+from PySide6.QtGui import QFont, QFontDatabase, QImage
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
-from vela import mangohud
+from vela import default_look, mangohud
 from vela.google_fonts import GoogleFonts
 from vela.preview import Preview
 from vela.startup import DURATION, STAGGER, StartupReveal
+from vela.theme import UI_FONT
 from vela.ui import Window
 
 
@@ -32,6 +33,16 @@ def wait_until(predicate, message, timeout=6):
     while not predicate():
         assert time.monotonic() < deadline, message
         QTest.qWait(5)
+
+
+def pin_font():
+    """Without Noto Sans use Vela's bundled typeface, not whatever the system offers.
+
+    Qt draws light text of OpenType/CFF fonts, such as Inter, brighter on an opaque
+    widget than on a transparent image, so cached and live text could never be equal.
+    """
+    font = QFontDatabase.addApplicationFont(str(default_look.FONT / "600.ttf"))
+    QFont.insertSubstitutions(UI_FONT, QFontDatabase.applicationFontFamilies(font))
 
 
 def compare(covered, live):
@@ -51,6 +62,7 @@ def main():
     parser.add_argument("--screenshots", type=Path)
     args = parser.parse_args()
     app = QApplication([])
+    pin_font()
     windows = []
 
     def launch():
